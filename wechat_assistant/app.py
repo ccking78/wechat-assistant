@@ -1,0 +1,180 @@
+"""Loopback-only HTTP interface for phase-one workflows."""
+
+import asyncio
+import secrets
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from .engine import CowClient, Engine
+from .settings import Credentials, PROVIDERS, WORK
+from .store import AppError, Store
+
+STATIC = Path(__file__).parent / "static"
+
+
+class StrictBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Generate(StrictBody):
+    kind: str
+    provider: str
+    title: str = Field(default="手动导入", min_length=1, max_length=100)
+    text: str = Field(min_length=1, max_length=16000)
+    intent: str = Field(default="", max_length=1000)
+    relationship: str = Field(default="同事", max_length=40)
+
+
+class SaveDraft(StrictBody):
+    source_id: str
+    text: str = Field(min_length=1, max_length=6000)
+
+
+class SaveVoice(StrictBody):
+    rules: str = Field(max_length=4000)
+
+
+class SaveKey(StrictBody):
+    key: str = Field(max_length=1000)
+
+
+class Budget(StrictBody):
+    amount: float = Field(ge=0.01, le=1000, allow_inf_nan=False)
+
+
+def create_app(work=WORK, credentials=None, client=None, store=None):
+    store = store or Store(work / "data" / "assistant.sqlite3")
+    credentials = credentials or Credentials()
+    client = client or CowClient(work)
+    engine = Engine(store, credentials, client)
+    token = secrets.token_urlsafe(32)
+    gate = threading.Lock()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async def clean_periodically():
+            while True:
+                await asyncio.sleep(3600)
+                await asyncio.to_thread(store.cleanup)
+        task = asyncio.create_task(clean_periodically())
+        yield
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    app = FastAPI(title="微信小助手", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.store, app.state.token = store, token
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+
+    @app.middleware("http")
+    async def local_access(request: Request, call_next):
+        if request.url.path.startswith("/api/"):
+            if not secrets.compare_digest(request.headers.get("x-app-token", ""), token):
+                return JSONResponse({"error": "页面凭据已失效，请刷新页面。"}, status_code=403)
+            origin = request.headers.get("origin")
+            if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
+                return JSONResponse({"error": "请求来源不正确。"}, status_code=403)
+            if request.method in ["POST", "PUT", "PATCH"] and not request.headers.get("content-type", "").startswith("application/json"):
+                return JSONResponse({"error": "请求格式须为 JSON。"}, status_code=415)
+            if request.method not in ["GET", "HEAD"] and len(await request.body()) > 150000:
+                return JSONResponse({"error": "内容过大。"}, status_code=413)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.exception_handler(AppError)
+    async def business_error(request, error):
+        return JSONResponse({"error": str(error)}, status_code=error.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, error):
+        # Pydantic errors include raw inputs; never reflect credentials or chat text.
+        return JSONResponse({"error": "字段格式或长度不正确，请检查输入。"}, status_code=422)
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return (STATIC / "index.html").read_text(encoding="utf-8").replace("APP_TOKEN_VALUE", token)
+
+    @app.get("/api/state")
+    def state():
+        providers = []
+        for provider, info in PROVIDERS.items():
+            try:
+                configured = bool(credentials.get(provider))
+            except Exception:
+                configured = False
+            providers.append({"id": provider, **info, "configured": configured})
+        return {"providers": providers, "usage": store.usage(), "voice": store.voice(),
+                "history": store.history(), "cow_ready": client.ready(), "phase": 1, "cloud": "未连接"}
+
+    @app.post("/api/providers/{provider}/key")
+    def save_key(provider: str, body: SaveKey):
+        if provider not in PROVIDERS:
+            raise AppError("不支持的服务商。")
+        value = body.key.strip()
+        if any(c.isspace() for c in value):
+            raise AppError("密钥包含空白字符，请检查。")
+        try:
+            credentials.set(provider, value)
+        except Exception:
+            raise AppError("密钥未能写入 Windows 凭据管理器，请检查当前用户会话。", 503) from None
+        return {"configured": bool(value)}
+
+    @app.post("/api/budget")
+    def budget(body: Budget):
+        store.set_setting("budget", round(body.amount, 2))
+        return store.usage()
+
+    @app.post("/api/voice")
+    def voice(body: SaveVoice):
+        return store.save_voice(body.rules.strip())
+
+    @app.post("/api/generate")
+    def generate(body: Generate):
+        if body.kind not in ["summary", "draft", "voice"]:
+            raise AppError("不支持的处理方式。")
+        if not body.text.strip():
+            raise AppError("请先输入原文。")
+        if body.kind == "draft" and not body.intent.strip():
+            raise AppError("请说明你想怎样回复。")
+        if not gate.acquire(blocking=False):
+            raise AppError("上一项任务还在处理中，请稍后再试。", 409)
+        try:
+            source = store.source(body.title.strip() or "手动导入", body.text)
+            return engine.run(body.kind, body.provider, source, body.intent, body.relationship)
+        finally:
+            gate.release()
+
+    @app.get("/api/sources/{source_id}")
+    def source_details(source_id: str):
+        return store.details(source_id)
+
+    @app.delete("/api/sources/{source_id}")
+    def delete_source(source_id: str):
+        store.delete_source(source_id)
+        return {"deleted": True}
+
+    @app.post("/api/drafts")
+    def save_draft(body: SaveDraft):
+        result = store.save_result(body.source_id, "edited_draft", {"message": body.text}, "user")
+        return {"id": result, "saved": True}
+
+    @app.post("/api/cleanup")
+    def cleanup():
+        return {"deleted": store.cleanup()}
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app

@@ -1,0 +1,151 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const token = document.querySelector('meta[name="app-token"]').content;
+let state, sourceId = null, busy = false;
+const titles = {desk:["消息工作台","先看重点，再慢慢回复。"],voice:["我的口吻","把说话习惯，留给自己。"],settings:["模型与用量","选一个合适的模型。"]};
+const categories = {important:"重要事项",reply:"待回复",todo:"待办",deadline:"明确截止时间"};
+function node(tag, text, cls) { const el = document.createElement(tag); if(text !== undefined) el.textContent=text; if(cls) el.className=cls; return el; }
+function notice(text, error=false) { $("notice").textContent=text; $("notice").className=error?"error":""; $("notice").hidden=false; }
+async function api(path, options={}) {
+  const response = await fetch(path, {...options, headers:{"X-App-Token":token,"Content-Type":"application/json",...options.headers}});
+  let body; try { body=await response.json(); } catch { throw Error("服务返回异常，请刷新页面或重新启动。"); }
+  if(!response.ok) throw Error(body.error || "请求未完成，请检查输入。");
+  return body;
+}
+function post(path, body) { return api(path,{method:"POST",body:JSON.stringify(body)}); }
+function view(name) {
+  for(const id of Object.keys(titles)) $(id+"-view").hidden=id!==name;
+  document.querySelectorAll(".nav").forEach(b=>b.classList.toggle("active",b.dataset.view===name));
+  $("page-kicker").textContent=titles[name][0]; $("page-title").textContent=titles[name][1];
+}
+function setBusy(value, label="处理中…") {
+  busy=value;
+  for(const id of ["summarize","draft","propose-voice","source-text","source-title","intent","relationship","provider","example","voice-samples"]) $(id).disabled=value;
+  $("summarize").textContent=value?label:"生成摘要";
+  $("draft").textContent=value?label:"生成回复草稿";
+}
+function clearResults() {
+  sourceId=null; $("summary").replaceChildren(); $("summary").hidden=true; $("summary-empty").hidden=false;
+  $("draft-text").value=""; $("questions").replaceChildren(); $("save-draft").disabled=true;
+  $("draft-state").textContent="本批只起草，不发送微信。";
+}
+function updateCount() { $("line-count").textContent=($("source-text").value?$("source-text").value.split("\n").length:0)+" 行"; }
+function sourceChanged() { clearResults(); updateCount(); $("source-scope").textContent="尚未读取微信；仅处理粘贴的文字。"; }
+function renderSummary(payload) {
+  $("summary-empty").hidden=true; $("summary").hidden=false; $("summary").replaceChildren();
+  if(!payload.items.length) $("summary").append(node("p","本次提供的文字中，没有可明确提取的事项。","muted"));
+  for(const item of payload.items) {
+    const article=node("article",undefined,"summary-item");
+    article.append(node("span",categories[item.category],"category"),node("p",item.text));
+    for(const ref of item.sources) {
+      const button=node("button",`第 ${ref.line} 行：「${ref.quote}」`,"citation");
+      button.addEventListener("click",()=>{
+        const lines=$("source-text").value.split("\n");
+        const start=lines.slice(0,ref.line-1).reduce((n,l)=>n+l.length+1,0);
+        $("source-text").focus(); $("source-text").setSelectionRange(start,start+lines[ref.line-1].length);
+      }); article.append(button);
+    } $("summary").append(article);
+  }
+  $("summary").append(node("p",payload.scope,"scope"));
+}
+function renderDraft(payload) {
+  $("draft-text").value=payload.message; $("questions").replaceChildren();
+  for(const question of payload.questions || []) $("questions").append(node("li",question));
+  $("save-draft").disabled=false; $("draft-state").textContent="草稿已生成，尚未发送。";
+}
+async function refresh(updateVoice=false) {
+  state=await api("/api/state");
+  const selected=$("provider").value; $("provider").replaceChildren();
+  for(const p of state.providers) { const o=node("option",p.name+(p.configured?"":" · 未配置"));o.value=p.id;$("provider").append(o); }
+  if(selected) $("provider").value=selected;
+  else if(state.providers.some(p=>p.configured)) $("provider").value=state.providers.find(p=>p.configured).id;
+  $("cow-state").textContent=state.cow_ready?"已安装 · 固定流程调用，未启用自动记忆":"未安装，请运行安装脚本";
+  $("voice-badge").textContent=state.voice.rules?`我的口吻 · 规则 v${state.voice.id}`:"中性口吻 · 规则待设置";
+  $("voice-version").textContent=state.voice.id?`当前版本 v${state.voice.id} · 仅保存经你确认的规则`:"还没有已确认规则";
+  if(updateVoice) $("voice-rules").value=state.voice.rules;
+  renderHistory(); renderSettings();
+}
+function renderHistory() {
+  $("history").replaceChildren();
+  if(!state.history.length) $("history").append(node("p","处理后的记录会显示在这里。","muted"));
+  for(const entry of state.history) {
+    const row=node("div",undefined,"history-item");
+    const open=node("button",entry.title,"history-open"); open.title=entry.title;
+    open.addEventListener("click",()=>loadHistory(entry.id));
+    const remove=node("button","×","history-delete"); remove.setAttribute("aria-label","删除记录："+entry.title);
+    remove.addEventListener("click",async()=>{
+      if(busy)return;
+      if(!confirm("删除这条原文及其摘要、草稿？"))return;
+      try {await api("/api/sources/"+entry.id,{method:"DELETE"});if(sourceId===entry.id){$("source-text").value="";sourceChanged();}await refresh();notice("记录已删除，用量统计仍保留。");}catch(e){notice(e.message,true);}
+    });row.append(open,remove);$("history").append(row);
+  }
+}
+async function loadHistory(id) {
+  if(busy)return;
+  try {
+    const data=await api("/api/sources/"+id); clearResults(); view("desk");
+    $("source-title").value=data.title;$("source-text").value=data.body;updateCount();sourceId=id;
+    for(const result of data.results) {
+      if(result.kind==="summary")renderSummary(result.payload);
+      if(["draft","edited_draft"].includes(result.kind))renderDraft(result.payload);
+    }
+    $("source-scope").textContent="手动提供的文字 · 到期 "+new Date(data.expires*1000).toLocaleDateString("zh-CN");
+    notice("已打开保存记录，可继续处理或修改草稿。");
+  }catch(e){notice(e.message,true);}
+}
+function renderSettings() {
+  // Preserve an in-progress key entry when background state updates.
+  if(!$("provider-settings").children.length) {
+    for(const p of state.providers) {
+      const section=node("section",undefined,"provider-block");section.append(node("h3",p.name));
+      section.append(node("p",`${p.model} · 输入 ¥${p.input_price}/百万 Token，输出 ¥${p.output_price}/百万 Token`,"provider-meta"));
+      const note=node("p",p.price_note+" ","provider-meta");const link=node("a","核对官方价格");link.href=p.price_url;link.target="_blank";link.rel="noreferrer";note.append(link);section.append(note);
+      const label=node("label","API Key");label.htmlFor="key-"+p.id;section.append(label);
+      const row=node("div",undefined,"key-row");const input=node("input");input.id="key-"+p.id;input.type="password";input.autocomplete="off";input.maxLength=1000;input.placeholder="尚未保存密钥";
+      const save=node("button","保存密钥","secondary");save.addEventListener("click",async()=>{
+        if(!input.value.trim()){notice("请输入新密钥；如需删除，点击清除密钥。",true);return;}
+        save.disabled=true;
+        try{await post(`/api/providers/${p.id}/key`,{key:input.value});input.value="";await refresh();notice("密钥已保存到 Windows 凭据管理器。");}catch(e){notice(e.message,true);}finally{save.disabled=false;}
+      });
+      const clear=node("button","清除密钥","quiet");clear.addEventListener("click",async()=>{
+        try{await post(`/api/providers/${p.id}/key`,{key:""});input.value="";await refresh();notice("该服务商密钥已清除。");}catch(e){notice(e.message,true);}
+      });row.append(input,save,clear);section.append(row);$("provider-settings").append(section);
+    }
+  }
+  for(const p of state.providers)$("key-"+p.id).placeholder=p.configured?"已保存，留空保持不变":"尚未保存密钥";
+  const u=state.usage;$("usage-total").textContent="¥"+u.total.toFixed(4);$("budget").value=u.limit;
+  $("usage-details").textContent=`${u.month} · 合计预算 ¥${u.limit.toFixed(2)}，${u.warning?"已达到预算提醒线。":"低于 80% 提醒线。"}`;
+  $("budget-progress").style.width=Math.min(100,u.total/u.limit*100)+"%";
+}
+async function generate(kind) {
+  if(busy)return;
+  const samples=kind==="voice";
+  const text=samples?$("voice-samples").value:$("source-text").value;
+  if(!text.trim()){notice(samples?"请先粘贴本人回复样本。":"请先粘贴聊天文字。",true);return;}
+  if(kind==="draft"&&!$("intent").value.trim()){notice("请先说明这次想表达什么。",true);$("intent").focus();return;}
+  const provider=$("provider").value;
+  if(!state.providers.find(p=>p.id===provider)?.configured){view("settings");notice("请先保存所选服务商的 API Key，再生成内容。",true);return;}
+  setBusy(true);notice("正在处理，本次内容将提交给你选择的模型服务商。");
+  try {
+    const result=await post("/api/generate",{kind,provider,text,title:samples?"本人口吻样本":$("source-title").value,intent:$("intent").value,relationship:$("relationship").value});
+    if(samples){$("voice-rules").value=result.payload.proposed_rules;$("proposal-note").hidden=false;notice("规则提案已生成，请审核后保存。");}
+    else{sourceId=result.source_id;$("source-scope").textContent="手动提供的文字 · 到期 "+new Date(result.expires*1000).toLocaleDateString("zh-CN");if(kind==="summary")renderSummary(result.payload);else renderDraft(result.payload);notice(kind==="summary"?"摘要已生成，点击引用可核对原文。":"草稿已生成，可修改后复制。");}
+    await refresh();
+  }catch(e){notice(e.message,true);await refresh().catch(()=>{});}finally{setBusy(false);}
+}
+document.querySelectorAll(".nav").forEach(b=>b.addEventListener("click",()=>view(b.dataset.view)));
+$("open-settings").addEventListener("click",()=>view("settings"));
+$("source-text").addEventListener("input",sourceChanged);$("source-title").addEventListener("input",sourceChanged);
+$("summarize").addEventListener("click",()=>generate("summary"));$("draft").addEventListener("click",()=>generate("draft"));$("propose-voice").addEventListener("click",()=>generate("voice"));
+$("example").addEventListener("click",()=>{
+  $("source-title").value="方案讨论 · 示例";
+  $("source-text").value="小林 10:20：周五下午三点前，麻烦给我一版活动方案。\n小周 10:22：预算还没确定，先别向客户承诺报价。\n小林 10:24：你方便先确认一下需求吗？\n我 10:25：收到，我先核对需求，有不清楚的再问。";
+  sourceChanged();notice("已载入虚构示例文字，尚未调用模型。");
+});
+$("save-voice").addEventListener("click",async()=>{try{await post("/api/voice",{rules:$("voice-rules").value});$("proposal-note").hidden=true;await refresh(true);notice("口吻规则已确认并保存。");}catch(e){notice(e.message,true);}});
+$("save-budget").addEventListener("click",async()=>{try{await post("/api/budget",{amount:Number($("budget").value)});await refresh();notice("预算已更新。");}catch(e){notice(e.message,true);}});
+$("draft-text").addEventListener("input",()=>{$("save-draft").disabled=!sourceId;$("draft-state").textContent="有未保存的修改。";});
+$("save-draft").addEventListener("click",async()=>{if(!sourceId)return;try{await post("/api/drafts",{source_id:sourceId,text:$("draft-text").value});$("draft-state").textContent="修改已保存，尚未发送。";notice("草稿修改已保存。");}catch(e){notice(e.message,true);}});
+$("copy-draft").addEventListener("click",async()=>{if(!$("draft-text").value){notice("请先生成或填写回复草稿。",true);return;}try{await navigator.clipboard.writeText($("draft-text").value);notice("草稿已复制，你可以自行粘贴到微信。");}catch{$("draft-text").focus();$("draft-text").select();notice("浏览器不允许自动复制，已选中文字，请按 Ctrl+C。");}});
+$("cleanup").addEventListener("click",async()=>{try{const r=await post("/api/cleanup",{});await refresh();notice(`检查完成，已清理 ${r.deleted} 条到期原文及其派生结果。`);}catch(e){notice(e.message,true);}});
+refresh(true).catch(e=>notice(e.message,true));

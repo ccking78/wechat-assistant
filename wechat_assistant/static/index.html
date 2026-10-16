@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="app-token" content="APP_TOKEN_VALUE">
+  <title>微信小助手 · 消息工作台</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="微信小助手首页"><span class="brand-mark">聊</span><span>微信小助手<small>给消息留一点余地</small></span></a>
+    <nav aria-label="主导航">
+      <button class="nav active" data-view="desk">消息工作台</button>
+      <button class="nav" data-view="voice">我的口吻</button>
+      <button class="nav" data-view="settings">模型与用量</button>
+    </nav>
+    <div class="history-title">最近处理 <span>保留 30 天</span></div>
+    <div id="history" class="history"><p class="muted">处理后的记录会显示在这里。</p></div>
+    <div class="sidebar-bottom"><span class="dot"></span> 本机工作中<span class="subtle">第一批 · 手动文本</span></div>
+  </aside>
+  <main>
+    <header><div><p id="page-kicker">消息工作台</p><h1 id="page-title">先看重点，再慢慢回复。</h1></div><button id="open-settings" class="quiet">模型设置</button></header>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <section id="desk-view" class="view">
+      <div class="toolbar"><span>粘贴文字即可开始。原文只用于你主动发起的处理。</span><button id="example" class="text-button">载入示例文字</button></div>
+      <div class="workspace">
+        <section class="source-pane">
+          <div class="pane-heading"><h2>聊天原文</h2><span id="line-count">0 行</span></div>
+          <label for="source-title">会话名称</label><input id="source-title" maxlength="100" value="手动导入" placeholder="例如：产品讨论群">
+          <label for="source-text">粘贴聊天内容 <span class="muted">保留发送人和时间会更清楚</span></label>
+          <textarea id="source-text" maxlength="16000" placeholder="小林 10:20：明天下午三点前，需要一版方案。&#10;我 10:22：我先看一下需求。"></textarea>
+          <div class="source-footer"><span id="source-scope">尚未读取微信；仅处理粘贴的文字。</span><button id="summarize" class="primary">生成摘要</button></div>
+        </section>
+        <section class="result-pane">
+          <div class="pane-heading"><h2>值得关注</h2><select id="provider" aria-label="本次使用的模型"></select></div>
+          <div id="summary-empty" class="empty"><div class="empty-glyph">“</div><h3>让重点先浮出来</h3><p>重要事项、待回复和待办，<br>每一项都能回到原文核对。</p></div>
+          <div id="summary" hidden></div>
+          <div class="draft-heading"><h2>回复草稿</h2><span id="voice-badge">中性口吻 · 规则待设置</span></div>
+          <label for="intent">这次想表达什么？</label><div class="intent-row"><input id="intent" maxlength="1000" placeholder="例如：已收到，先确认需求，不承诺完成时间"><select id="relationship" aria-label="对方关系"><option>同事</option><option>客户</option><option>朋友</option><option>家人</option><option>其他</option></select></div>
+          <button id="draft" class="secondary">生成回复草稿</button>
+          <label for="draft-text" class="draft-label">草稿正文 <span class="muted">可直接编辑</span></label>
+          <textarea id="draft-text" maxlength="6000" placeholder="生成后，你可以在这里修改。"></textarea>
+          <ul id="questions" class="questions"></ul>
+          <div class="draft-footer"><span id="draft-state">本批只起草，不发送微信。</span><button id="save-draft" class="quiet" disabled>保存修改</button><button id="copy-draft" class="secondary">复制草稿</button></div>
+        </section>
+      </div>
+    </section>
+    <section id="voice-view" class="view narrow" hidden>
+      <p class="intro">用你认可的说话方式写回复。规则由你确认，单次修改不会自动成为长期偏好。</p>
+      <label for="voice-rules">已确认的口吻规则</label><textarea id="voice-rules" maxlength="4000" placeholder="例如：回复简短自然；对客户用“您”；少用感叹号；不知道的事先问清楚。"></textarea>
+      <div class="row"><span id="voice-version" class="muted">还没有已确认规则</span><button id="save-voice" class="primary">确认并保存规则</button></div>
+      <hr><h2>从本人回复里提炼</h2><p class="muted">只粘贴你自己写过的回复。原始样本保留 30 天，提案经你确认后才会长期使用。</p>
+      <label for="voice-samples">本人回复样本</label><textarea id="voice-samples" maxlength="16000" placeholder="每条回复另起一行，先去掉不必要的私人信息。"></textarea>
+      <button id="propose-voice" class="secondary">生成规则提案</button>
+      <p id="proposal-note" class="muted" hidden>提案已填入上方规则编辑区，尚未保存。请审核后点击“确认并保存规则”。</p>
+    </section>
+    <section id="settings-view" class="view narrow" hidden>
+      <p class="intro">按任务选择阿里或 DeepSeek。密钥保存到当前 Windows 用户的凭据管理器，页面不会回显。</p>
+      <div id="provider-settings"></div>
+      <hr><h2>本月用量</h2><div class="usage-number"><span id="usage-total">¥0.00</span><small>保守估算 · 以服务商账单为准</small></div><div class="budget-track"><div id="budget-progress"></div></div>
+      <p id="usage-details" class="muted"></p><div class="budget-row"><label for="budget">每月应用预算（元）</label><input id="budget" type="number" min="0.01" max="1000" step="0.01" value="20"><button id="save-budget" class="secondary">保存预算</button></div>
+      <p class="muted">费用达到 80% 时提醒，预算不足时停止新调用。超时或用量缺失按请求前预留上限暂记，不自动重试。</p>
+      <hr><h2>数据与连接</h2><dl class="system-info"><dt>CowAgent</dt><dd id="cow-state">检查中</dd><dt>数据保存</dt><dd>本机 30 天；口吻规则长期保留</dd><dt>ECS</dt><dd>未连接，等待主机身份与资源检查</dd><dt>微信</dt><dd>未接入，第一批仅手动文本</dd></dl><button id="cleanup" class="quiet">检查并清理到期数据</button>
+    </section>
+    <footer>由你决定说什么，也由你决定何时发出。</footer>
+  </main>
+</body>
+</html>
