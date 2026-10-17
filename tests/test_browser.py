@@ -7,8 +7,10 @@ from pathlib import Path
 
 import pytest
 import uvicorn
+import httpx
 
 from wechat_assistant.app import create_app
+from wechat_assistant.tracememo import TraceMemoReader
 from test_workflows import FixtureModel, MemoryCredentials
 from test_wechat import UnavailableWeChat
 
@@ -21,7 +23,20 @@ def test_browser_workflow(tmp_path):
         port = sock.getsockname()[1]
     model = FixtureModel()
     wechat = UnavailableWeChat()
-    app = create_app(tmp_path, MemoryCredentials(), model, wechat=wechat)
+    trace_requests = []
+    trace_ready = False
+
+    def trace_handler(request):
+        trace_requests.append(request.url.path)
+        if request.url.path.endswith("/health"):
+            return httpx.Response(200, json={"ok": True, "ready": trace_ready,
+                "service": "TraceMemo Reader", "version": "2.5.1",
+                "skill": {"version": "1.3.0", "available": True}})
+        assert request.url.path.endswith("/skill/tracememo-reader")
+        return httpx.Response(200, json={"version": "1.3.0"})
+
+    app = create_app(tmp_path, MemoryCredentials(), model, wechat=wechat,
+                     tracememo=TraceMemoReader(httpx.MockTransport(trace_handler)))
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error", access_log=False))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -42,6 +57,17 @@ def test_browser_workflow(tmp_path):
             page.screenshot(path=str(artifacts / "workbench-empty.png"), full_page=True)
             assert wechat.calls == 0
             page.get_by_role("button", name="微信接入", exact=True).click()
+            assert trace_requests == []
+            page.get_by_role("button", name="检查迹忆连接", exact=True).click()
+            expect(page.locator("#tracememo-status")).to_have_text("等待迹忆完成数据库连接")
+            trace_ready = True
+            page.get_by_label("迹忆 API Token", exact=True).fill("a" * 43)
+            page.get_by_role("button", name="保存 Token", exact=True).click()
+            page.get_by_text("Token 已保存，请点击检查迹忆连接。", exact=True).wait_for()
+            expect(page.locator("#tracememo-token")).to_have_value("")
+            page.get_by_role("button", name="检查迹忆连接", exact=True).click()
+            expect(page.locator("#tracememo-status")).to_have_text("迹忆连接已验证")
+            page.screenshot(path=str(artifacts / "tracememo-connection.png"), full_page=True)
             page.get_by_role("button", name="检查兼容性", exact=True).click()
             page.get_by_text("兼容性检查完成；没有读取微信消息。", exact=True).wait_for()
             expect(page.locator("#wechat-status")).to_have_text("当前微信无法通过控件读取")

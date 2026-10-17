@@ -64,7 +64,15 @@ async function refresh(updateVoice=false) {
   $("voice-badge").textContent=state.voice.rules?`我的口吻 · 规则 v${state.voice.id}`:"中性口吻 · 规则待设置";
   $("voice-version").textContent=state.voice.id?`当前版本 v${state.voice.id} · 仅保存经你确认的规则`:"还没有已确认规则";
   if(updateVoice) $("voice-rules").value=state.voice.rules;
-  renderHistory(); renderSettings(); renderWeChat();
+  renderHistory(); renderSettings(); renderWeChat(); renderTraceMemo();
+}
+function renderTraceMemo() {
+  const trace=state.tracememo;
+  const labels={not_checked:"尚未检查迹忆",database_not_ready:"等待迹忆完成数据库连接",token_required:"数据库已就绪，等待 Token",token_invalid:"Token 未通过验证",connected:"迹忆连接已验证",unavailable:"迹忆服务未连接",version_mismatch:"Reader 版本需要核对",check_failed:"迹忆检查未完成"};
+  $("tracememo-status").textContent=labels[trace.status] || "迹忆检查未完成";
+  $("tracememo-message").textContent=trace.message;
+  $("tracememo-details").textContent=(trace.version?`TraceMemo ${trace.version} · `:"")+(trace.reader_version?`Reader ${trace.reader_version} · `:"")+(trace.checked_at?new Date(trace.checked_at*1000).toLocaleString("zh-CN"):"检查仅访问本机服务状态，不读取聊天");
+  $("tracememo-token").placeholder=trace.token_configured?"Token 已保存，不回显":"尚未保存 Token";
 }
 function renderWeChat() {
   const wx=state.wechat;
@@ -154,6 +162,18 @@ async function generate(kind) {
 document.querySelectorAll(".nav").forEach(b=>b.addEventListener("click",()=>view(b.dataset.view)));
 $("open-settings").addEventListener("click",()=>view("settings"));
 $("return-to-desk").addEventListener("click",()=>view("desk"));
+$("check-tracememo").addEventListener("click",async()=>{
+  const button=$("check-tracememo");button.disabled=true;button.textContent="正在检查…";
+  try{await post("/api/tracememo/check",{});await refresh();notice("迹忆状态已同步；没有读取聊天或调用模型。");}catch(e){notice(e.message,true);}finally{button.disabled=false;button.textContent="检查迹忆连接";}
+});
+$("save-tracememo-token").addEventListener("click",async()=>{
+  const button=$("save-tracememo-token");button.disabled=true;
+  try{if(!$("tracememo-token").value.trim())throw Error("请先粘贴迹忆 API Token。");await post("/api/tracememo/token",{key:$("tracememo-token").value});$("tracememo-token").value="";await refresh();notice("Token 已保存，请点击检查迹忆连接。");}catch(e){notice(e.message,true);}finally{button.disabled=false;}
+});
+$("clear-tracememo-token").addEventListener("click",async()=>{
+  const button=$("clear-tracememo-token");button.disabled=true;
+  try{await post("/api/tracememo/token",{key:""});$("tracememo-token").value="";await refresh();notice("工作台保存的迹忆 Token 已清除。");}catch(e){notice(e.message,true);}finally{button.disabled=false;}
+});
 $("check-wechat").addEventListener("click",async()=>{
   const button=$("check-wechat");button.disabled=true;button.textContent="正在检查…";
   try{await post("/api/wechat/check",{});await refresh();notice("兼容性检查完成；没有读取微信消息。");}catch(e){notice(e.message,true);}finally{button.disabled=false;button.textContent="检查兼容性";}

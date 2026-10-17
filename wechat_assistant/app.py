@@ -17,6 +17,7 @@ from .engine import CowClient, Engine
 from .settings import Credentials, PROVIDERS, WORK
 from .store import AppError, Store
 from .wechat import WeChatCheck, initial_status
+from .tracememo import CREDENTIAL_NAME, TraceMemoReader, initial_status as initial_tracememo_status, validate_token
 
 STATIC = Path(__file__).parent / "static"
 
@@ -60,7 +61,7 @@ class EmptyBody(StrictBody):
     pass
 
 
-def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None):
+def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None, tracememo=None):
     store = store or Store(work / "data" / "assistant.sqlite3")
     credentials = credentials or Credentials()
     client = client or CowClient(work)
@@ -70,6 +71,15 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
     wechat = wechat or WeChatCheck()
     check_gate = threading.Lock()
     last_check = initial_status()
+    tracememo = tracememo or TraceMemoReader()
+    trace_gate = threading.Lock()
+    last_trace_check = initial_tracememo_status()
+
+    def trace_token():
+        try:
+            return credentials.get(CREDENTIAL_NAME)
+        except Exception:
+            raise AppError("无法访问 Windows 凭据管理器，请检查当前用户会话。", 503) from None
 
     @asynccontextmanager
     async def lifespan(app):
@@ -130,9 +140,42 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
             except Exception:
                 configured = False
             providers.append({"id": provider, **info, "configured": configured})
+        try:
+            trace_configured, credentials_available = bool(trace_token()), True
+        except AppError:
+            trace_configured, credentials_available = False, False
         return {"providers": providers, "usage": store.usage(), "voice": store.voice(),
                 "history": store.history(), "cow_ready": client.ready(), "phase": 2, "cloud": "未连接",
-                "wechat": {**last_check, "bindings": store.wechat_bindings()}}
+                "wechat": {**last_check, "bindings": store.wechat_bindings()},
+                "tracememo": {**last_trace_check, "token_configured": trace_configured,
+                              "credentials_available": credentials_available}}
+
+    @app.post("/api/tracememo/check")
+    def check_tracememo(body: EmptyBody):
+        nonlocal last_trace_check
+        if not trace_gate.acquire(blocking=False):
+            raise AppError("迹忆连接检查正在进行，请稍后再试。", 409)
+        try:
+            last_trace_check = tracememo.check(trace_token())
+            return last_trace_check
+        finally:
+            trace_gate.release()
+
+    @app.post("/api/tracememo/token")
+    def save_tracememo_token(body: SaveKey):
+        nonlocal last_trace_check
+        value = validate_token(body.key)
+        if not trace_gate.acquire(blocking=False):
+            raise AppError("迹忆连接检查正在进行，请稍后再试。", 409)
+        try:
+            try:
+                credentials.set(CREDENTIAL_NAME, value)
+            except Exception:
+                raise AppError("Token 未能写入 Windows 凭据管理器，请检查当前用户会话。", 503) from None
+            last_trace_check = initial_tracememo_status()
+            return {"configured": bool(value)}
+        finally:
+            trace_gate.release()
 
     @app.post("/api/wechat/check")
     def check_wechat(body: EmptyBody):

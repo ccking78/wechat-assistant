@@ -48,7 +48,14 @@
       </div>
     </section>
     <section id="wechat-view" class="view narrow" hidden>
-      <p class="intro">微信读取已暂停。这里仅检查客户端兼容性，登记以后用于验证的会话；不会读取聊天、启动微信或改变窗口。</p>
+      <p class="intro">先完成迹忆连接，再与工作台核对状态。当前消息同步尚未启用；手动粘贴功能可继续使用。</p>
+      <div class="connection-card"><span class="category">迹忆 TraceMemo</span><h2 id="tracememo-status">尚未检查</h2><p id="tracememo-message" class="muted"></p><p id="tracememo-details" class="muted"></p>
+        <button id="check-tracememo" class="secondary">检查迹忆连接</button>
+        <label for="tracememo-token">迹忆 API Token</label><p class="muted">在迹忆 API Center 显示或复制 Token 后粘贴。保存至本机 Windows 凭据管理器，不回显；无需提供微信数据库密钥。</p>
+        <div class="key-row"><input id="tracememo-token" type="password" autocomplete="off" maxlength="100" placeholder="尚未保存 Token"><button id="save-tracememo-token" class="secondary">保存 Token</button><button id="clear-tracememo-token" class="quiet">清除 Token</button></div>
+        <p class="scope">迹忆自身会后台读取发生变化的会话，部分缓存没有 30 天过期机制；工作台的清理规则不覆盖迹忆缓存。试验范围待确认，尚未同步聊天。</p>
+      </div>
+      <hr><h2>原控件接入检查</h2><p class="muted">用于记录 pyweixin 的客户端兼容性。迹忆数据库接入使用另一条路径。</p>
       <div class="connection-card"><span class="category">接入状态</span><h2 id="wechat-status">尚未检查</h2><p id="wechat-message" class="muted"></p><p id="wechat-check-details" class="muted"></p><button id="check-wechat" class="secondary">检查兼容性</button></div>
       <hr><h2>测试会话名单</h2><p class="muted">最多 5 个。登记名称不代表已核验身份；恢复读取前，仍须确认唯一的实际会话。</p>
       <div id="wechat-bindings"></div>
