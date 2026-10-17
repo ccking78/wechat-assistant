@@ -40,6 +40,8 @@ class Store:
               input_tokens INTEGER, output_tokens INTEGER, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS voice_versions (
               id INTEGER PRIMARY KEY AUTOINCREMENT, rules TEXT NOT NULL, created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS wechat_bindings (
+              id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, created REAL NOT NULL);
             """)
         self.cleanup()
 
@@ -133,6 +135,29 @@ class Store:
         with self.db() as db:
             db.execute("INSERT INTO voice_versions(rules,created) VALUES (?,?)", (rules, self.clock()))
         return self.voice()
+
+    def wechat_bindings(self):
+        with self.db() as db:
+            return [{**dict(row), "verified": False} for row in db.execute(
+                "SELECT * FROM wechat_bindings ORDER BY created,id")]
+
+    def add_wechat_binding(self, name, kind):
+        name = name.strip()
+        if not name or any(ord(c) < 32 for c in name) or kind not in {"contact", "group"}:
+            raise AppError("请填写完整会话名称，并选择联系人或群聊。")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM wechat_bindings WHERE name=?", (name,)).fetchone():
+                raise AppError("该名称已经在测试名单中；尚未核验实际微信会话。", 409)
+            if db.execute("SELECT count(*) FROM wechat_bindings").fetchone()[0] >= 5:
+                raise AppError("验证阶段最多登记 5 个测试会话。", 409)
+            binding_id = uuid.uuid4().hex
+            db.execute("INSERT INTO wechat_bindings VALUES (?,?,?,?)", (binding_id, name, kind, self.clock()))
+        return {"id": binding_id, "name": name, "kind": kind, "verified": False}
+
+    def remove_wechat_binding(self, binding_id):
+        with self.db() as db:
+            db.execute("DELETE FROM wechat_bindings WHERE id=?", (binding_id,))
 
     def month(self):
         return datetime.fromtimestamp(self.clock(), ZoneInfo("Asia/Shanghai")).strftime("%Y-%m")

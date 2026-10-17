@@ -1,4 +1,4 @@
-"""Loopback-only HTTP interface for phase-one workflows."""
+"""Loopback-only workbench and metadata-only WeChat compatibility checks."""
 
 import asyncio
 import secrets
@@ -16,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .engine import CowClient, Engine
 from .settings import Credentials, PROVIDERS, WORK
 from .store import AppError, Store
+from .wechat import WeChatCheck, initial_status
 
 STATIC = Path(__file__).parent / "static"
 
@@ -50,13 +51,25 @@ class Budget(StrictBody):
     amount: float = Field(ge=0.01, le=1000, allow_inf_nan=False)
 
 
-def create_app(work=WORK, credentials=None, client=None, store=None):
+class Binding(StrictBody):
+    name: str = Field(min_length=1, max_length=100)
+    kind: str
+
+
+class EmptyBody(StrictBody):
+    pass
+
+
+def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None):
     store = store or Store(work / "data" / "assistant.sqlite3")
     credentials = credentials or Credentials()
     client = client or CowClient(work)
     engine = Engine(store, credentials, client)
     token = secrets.token_urlsafe(32)
     gate = threading.Lock()
+    wechat = wechat or WeChatCheck()
+    check_gate = threading.Lock()
+    last_check = initial_status()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -118,7 +131,28 @@ def create_app(work=WORK, credentials=None, client=None, store=None):
                 configured = False
             providers.append({"id": provider, **info, "configured": configured})
         return {"providers": providers, "usage": store.usage(), "voice": store.voice(),
-                "history": store.history(), "cow_ready": client.ready(), "phase": 1, "cloud": "未连接"}
+                "history": store.history(), "cow_ready": client.ready(), "phase": 2, "cloud": "未连接",
+                "wechat": {**last_check, "bindings": store.wechat_bindings()}}
+
+    @app.post("/api/wechat/check")
+    def check_wechat(body: EmptyBody):
+        nonlocal last_check
+        if not check_gate.acquire(blocking=False):
+            raise AppError("兼容性检查正在进行，请稍后再试。", 409)
+        try:
+            last_check = wechat.check()
+            return last_check
+        finally:
+            check_gate.release()
+
+    @app.post("/api/wechat/bindings")
+    def add_binding(body: Binding):
+        return store.add_wechat_binding(body.name, body.kind)
+
+    @app.delete("/api/wechat/bindings/{binding_id}")
+    def remove_binding(binding_id: str):
+        store.remove_wechat_binding(binding_id)
+        return {"removed": True}
 
     @app.post("/api/providers/{provider}/key")
     def save_key(provider: str, body: SaveKey):

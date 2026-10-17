@@ -10,6 +10,7 @@ import uvicorn
 
 from wechat_assistant.app import create_app
 from test_workflows import FixtureModel, MemoryCredentials
+from test_wechat import UnavailableWeChat
 
 
 @pytest.mark.skipif(os.environ.get("RUN_BROWSER_TESTS") != "1", reason="Opt-in Chromium integration test")
@@ -19,7 +20,8 @@ def test_browser_workflow(tmp_path):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     model = FixtureModel()
-    app = create_app(tmp_path, MemoryCredentials(), model)
+    wechat = UnavailableWeChat()
+    app = create_app(tmp_path, MemoryCredentials(), model, wechat=wechat)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error", access_log=False))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -38,6 +40,19 @@ def test_browser_workflow(tmp_path):
             page.goto(f"http://127.0.0.1:{port}")
             page.wait_for_load_state("networkidle")
             page.screenshot(path=str(artifacts / "workbench-empty.png"), full_page=True)
+            assert wechat.calls == 0
+            page.get_by_role("button", name="微信接入", exact=True).click()
+            page.get_by_role("button", name="检查兼容性", exact=True).click()
+            page.get_by_text("兼容性检查完成；没有读取微信消息。", exact=True).wait_for()
+            expect(page.locator("#wechat-status")).to_have_text("当前微信无法通过控件读取")
+            page.get_by_label("完整备注名或群名", exact=True).fill("虚构测试群")
+            page.get_by_label("测试会话类型").select_option("group")
+            page.get_by_role("button", name="登记会话", exact=True).click()
+            page.get_by_text("已登记测试会话，实际会话尚未核验；读取仍暂停。", exact=True).wait_for()
+            expect(page.locator("#wechat-bindings")).to_contain_text("群聊 · 待核验")
+            page.screenshot(path=str(artifacts / "wechat-compatibility.png"), full_page=True)
+            assert wechat.calls == 1 and model.calls == []
+            page.get_by_role("button", name="返回手动文本工作台", exact=True).click()
             page.get_by_role("button", name="载入示例文字").click()
             page.get_by_role("button", name="生成摘要", exact=True).click()
             page.get_by_text("摘要已生成，点击引用可核对原文。", exact=True).wait_for()
@@ -70,6 +85,10 @@ def test_browser_workflow(tmp_path):
             page.set_viewport_size({"width": 390, "height": 844})
             page.screenshot(path=str(artifacts / "workbench-mobile.png"), full_page=True)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.get_by_role("button", name="微信接入", exact=True).click()
+            expect(page.locator("#wechat-bindings")).to_contain_text("虚构测试群")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.screenshot(path=str(artifacts / "wechat-mobile.png"), full_page=True)
             page.get_by_role("button", name="模型与用量", exact=True).click()
             page.get_by_label("每月应用预算（元）").fill("1")
             page.get_by_role("button", name="保存预算", exact=True).click()

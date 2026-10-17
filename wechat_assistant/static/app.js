@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="app-token"]').content;
 let state, sourceId = null, busy = false;
-const titles = {desk:["消息工作台","先看重点，再慢慢回复。"],voice:["我的口吻","把说话习惯，留给自己。"],settings:["模型与用量","选一个合适的模型。"]};
+const titles = {desk:["消息工作台","先看重点，再慢慢回复。"],wechat:["微信接入","先确认能否可靠读取。"],voice:["我的口吻","把说话习惯，留给自己。"],settings:["模型与用量","选一个合适的模型。"]};
 const categories = {important:"重要事项",reply:"待回复",todo:"待办",deadline:"明确截止时间"};
 function node(tag, text, cls) { const el = document.createElement(tag); if(text !== undefined) el.textContent=text; if(cls) el.className=cls; return el; }
 function notice(text, error=false) { $("notice").textContent=text; $("notice").className=error?"error":""; $("notice").hidden=false; }
@@ -14,6 +14,7 @@ async function api(path, options={}) {
 }
 function post(path, body) { return api(path,{method:"POST",body:JSON.stringify(body)}); }
 function view(name) {
+  $("notice").hidden=true;
   for(const id of Object.keys(titles)) $(id+"-view").hidden=id!==name;
   document.querySelectorAll(".nav").forEach(b=>b.classList.toggle("active",b.dataset.view===name));
   $("page-kicker").textContent=titles[name][0]; $("page-title").textContent=titles[name][1];
@@ -63,7 +64,24 @@ async function refresh(updateVoice=false) {
   $("voice-badge").textContent=state.voice.rules?`我的口吻 · 规则 v${state.voice.id}`:"中性口吻 · 规则待设置";
   $("voice-version").textContent=state.voice.id?`当前版本 v${state.voice.id} · 仅保存经你确认的规则`:"还没有已确认规则";
   if(updateVoice) $("voice-rules").value=state.voice.rules;
-  renderHistory(); renderSettings();
+  renderHistory(); renderSettings(); renderWeChat();
+}
+function renderWeChat() {
+  const wx=state.wechat;
+  const labels={not_checked:"尚未检查",not_running:"没有可检查的微信窗口",locked:"桌面不可访问",ambiguous:"主窗口无法唯一确认",login_required:"等待你登录微信",uia_unavailable:"当前微信无法通过控件读取",controls_detected:"发现控件，尚未验证读取",dependency_missing:"检查依赖未安装",check_failed:"检查未完成",timeout:"检查超时",unsupported_os:"需要 Windows"};
+  $("wechat-status").textContent=labels[wx.status] || "检查未完成";
+  $("wechat-message").textContent=wx.message;
+  $("wechat-check-details").textContent=(wx.version?`微信 ${wx.version} · `:"")+(wx.checked_at?`检查于 ${new Date(wx.checked_at*1000).toLocaleString("zh-CN")} · `:"")+"仅检查兼容性；读取保持暂停";
+  $("wechat-system-state").textContent=$("wechat-status").textContent+"；读取已暂停";
+  $("wechat-bindings").replaceChildren();
+  if(!wx.bindings.length) $("wechat-bindings").append(node("p","还没有登记测试会话。","muted"));
+  for(const binding of wx.bindings) {
+    const row=node("div",undefined,"binding-item");
+    const info=node("div");info.append(node("span",binding.name),node("small",`${binding.kind==="contact"?"联系人":"群聊"} · 待核验`,"muted"));
+    const remove=node("button","移出名单","quiet");remove.setAttribute("aria-label","移出测试名单："+binding.name);
+    remove.addEventListener("click",async()=>{remove.disabled=true;try{await api("/api/wechat/bindings/"+binding.id,{method:"DELETE"});await refresh();notice("已移出测试名单；微信聊天未作任何更改。");}catch(e){notice(e.message,true);}finally{remove.disabled=false;}});
+    row.append(info,remove);$("wechat-bindings").append(row);
+  }
 }
 function renderHistory() {
   $("history").replaceChildren();
@@ -135,6 +153,15 @@ async function generate(kind) {
 }
 document.querySelectorAll(".nav").forEach(b=>b.addEventListener("click",()=>view(b.dataset.view)));
 $("open-settings").addEventListener("click",()=>view("settings"));
+$("return-to-desk").addEventListener("click",()=>view("desk"));
+$("check-wechat").addEventListener("click",async()=>{
+  const button=$("check-wechat");button.disabled=true;button.textContent="正在检查…";
+  try{await post("/api/wechat/check",{});await refresh();notice("兼容性检查完成；没有读取微信消息。");}catch(e){notice(e.message,true);}finally{button.disabled=false;button.textContent="检查兼容性";}
+});
+$("add-binding").addEventListener("click",async()=>{
+  const button=$("add-binding");button.disabled=true;
+  try{await post("/api/wechat/bindings",{name:$("binding-name").value,kind:$("binding-kind").value});$("binding-name").value="";await refresh();notice("已登记测试会话，实际会话尚未核验；读取仍暂停。");}catch(e){notice(e.message,true);}finally{button.disabled=false;}
+});
 $("source-text").addEventListener("input",sourceChanged);$("source-title").addEventListener("input",sourceChanged);
 $("summarize").addEventListener("click",()=>generate("summary"));$("draft").addEventListener("click",()=>generate("draft"));$("propose-voice").addEventListener("click",()=>generate("voice"));
 $("example").addEventListener("click",()=>{

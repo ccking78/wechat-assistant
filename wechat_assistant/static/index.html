@@ -12,12 +12,13 @@
     <a class="brand" href="/" aria-label="微信小助手首页"><span class="brand-mark">聊</span><span>微信小助手<small>给消息留一点余地</small></span></a>
     <nav aria-label="主导航">
       <button class="nav active" data-view="desk">消息工作台</button>
+      <button class="nav" data-view="wechat">微信接入</button>
       <button class="nav" data-view="voice">我的口吻</button>
       <button class="nav" data-view="settings">模型与用量</button>
     </nav>
     <div class="history-title">最近处理 <span>保留 30 天</span></div>
     <div id="history" class="history"><p class="muted">处理后的记录会显示在这里。</p></div>
-    <div class="sidebar-bottom"><span class="dot"></span> 本机工作中<span class="subtle">第一批 · 手动文本</span></div>
+    <div class="sidebar-bottom"><span class="dot"></span> 本机工作中<span class="subtle">第二批 · 读取暂停</span></div>
   </aside>
   <main>
     <header><div><p id="page-kicker">消息工作台</p><h1 id="page-title">先看重点，再慢慢回复。</h1></div><button id="open-settings" class="quiet">模型设置</button></header>
@@ -46,6 +47,16 @@
         </section>
       </div>
     </section>
+    <section id="wechat-view" class="view narrow" hidden>
+      <p class="intro">微信读取已暂停。这里仅检查客户端兼容性，登记以后用于验证的会话；不会读取聊天、启动微信或改变窗口。</p>
+      <div class="connection-card"><span class="category">接入状态</span><h2 id="wechat-status">尚未检查</h2><p id="wechat-message" class="muted"></p><p id="wechat-check-details" class="muted"></p><button id="check-wechat" class="secondary">检查兼容性</button></div>
+      <hr><h2>测试会话名单</h2><p class="muted">最多 5 个。登记名称不代表已核验身份；恢复读取前，仍须确认唯一的实际会话。</p>
+      <div id="wechat-bindings"></div>
+      <label for="binding-name">完整备注名或群名</label>
+      <div class="binding-form"><input id="binding-name" maxlength="100" placeholder="填写完整名称"><select id="binding-kind" aria-label="测试会话类型"><option value="contact">联系人</option><option value="group">群聊</option></select><button id="add-binding" class="secondary">登记会话</button></div>
+      <p class="muted">测试名单只存本机数据库，不上传到模型或代码仓库。手动粘贴、摘要和草稿功能可继续使用。</p>
+      <button id="return-to-desk" class="quiet">返回手动文本工作台</button>
+    </section>
     <section id="voice-view" class="view narrow" hidden>
       <p class="intro">用你认可的说话方式写回复。规则由你确认，单次修改不会自动成为长期偏好。</p>
       <label for="voice-rules">已确认的口吻规则</label><textarea id="voice-rules" maxlength="4000" placeholder="例如：回复简短自然；对客户用“您”；少用感叹号；不知道的事先问清楚。"></textarea>
@@ -61,7 +72,7 @@
       <hr><h2>本月用量</h2><div class="usage-number"><span id="usage-total">¥0.00</span><small>保守估算 · 以服务商账单为准</small></div><div class="budget-track"><div id="budget-progress"></div></div>
       <p id="usage-details" class="muted"></p><div class="budget-row"><label for="budget">每月应用预算（元）</label><input id="budget" type="number" min="0.01" max="1000" step="0.01" value="20"><button id="save-budget" class="secondary">保存预算</button></div>
       <p class="muted">费用达到 80% 时提醒，预算不足时停止新调用。超时或用量缺失按请求前预留上限暂记，不自动重试。</p>
-      <hr><h2>数据与连接</h2><dl class="system-info"><dt>CowAgent</dt><dd id="cow-state">检查中</dd><dt>数据保存</dt><dd>本机 30 天；口吻规则长期保留</dd><dt>ECS</dt><dd>未连接，等待主机身份与资源检查</dd><dt>微信</dt><dd>未接入，第一批仅手动文本</dd></dl><button id="cleanup" class="quiet">检查并清理到期数据</button>
+      <hr><h2>数据与连接</h2><dl class="system-info"><dt>CowAgent</dt><dd id="cow-state">检查中</dd><dt>数据保存</dt><dd>原文及派生结果 30 天；口吻规则和测试名单保留到删除</dd><dt>ECS</dt><dd>未连接，等待主机身份与资源检查</dd><dt>微信</dt><dd id="wechat-system-state">读取已暂停；可在“微信接入”检查兼容性</dd></dl><button id="cleanup" class="quiet">检查并清理到期数据</button>
     </section>
     <footer>由你决定说什么，也由你决定何时发出。</footer>
   </main>

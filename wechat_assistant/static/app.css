@@ -416,6 +416,19 @@ textarea {
   color:#657c7b;
   font-size:13px
 }
+.connection-card {
+  background:var(--pale);
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:20px
+}
+.connection-card h2 { margin-top:6px }
+.binding-form { display:grid;grid-template-columns:minmax(0,1fr) 90px auto;gap:8px }
+.binding-item { display:flex;gap:12px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:12px 0 }
+.binding-item>div { min-width:0;overflow-wrap:anywhere }
+.binding-item small { display:block }
+.binding-item button { flex-shrink:0;font-size:12px }
+@media(max-width:600px) { .binding-form { grid-template-columns:minmax(0,1fr) 90px } .binding-form button { grid-column:1/-1 } }
 #voice-rules {
   min-height:220px
 }
