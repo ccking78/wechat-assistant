@@ -6,6 +6,7 @@
   <title>微信小助手 · 消息工作台</title>
   <link rel="stylesheet" href="/static/app.css">
   <script defer src="/static/app.js"></script>
+  <script defer src="/static/bot.js"></script>
 </head>
 <body>
   <aside class="sidebar">
@@ -13,12 +14,13 @@
     <nav aria-label="主导航">
       <button class="nav active" data-view="desk">消息工作台</button>
       <button class="nav" data-view="wechat">微信接入</button>
+      <button class="nav" data-view="bot">群机器人</button>
       <button class="nav" data-view="voice">我的口吻</button>
       <button class="nav" data-view="settings">模型与用量</button>
     </nav>
     <div class="history-title">最近处理 <span>保留 30 天</span></div>
     <div id="history" class="history"><p class="muted">处理后的记录会显示在这里。</p></div>
-    <div class="sidebar-bottom"><span class="dot"></span> 本机工作中<span class="subtle">第二批 · 小号试读</span></div>
+    <div class="sidebar-bottom"><span class="dot"></span> 本机工作中<span class="subtle">群机器人 · 本机验证</span></div>
   </aside>
   <main>
     <header><div><p id="page-kicker">消息工作台</p><h1 id="page-title">先看重点，再慢慢回复。</h1></div><button id="open-settings" class="quiet">模型设置</button></header>
@@ -72,6 +74,23 @@
       <div class="binding-form"><input id="binding-name" maxlength="100" placeholder="填写完整名称"><select id="binding-kind" aria-label="测试会话类型"><option value="contact">联系人</option><option value="group">群聊</option></select><button id="add-binding" class="secondary">登记会话</button></div>
       <p class="muted">测试名单只存本机数据库，不上传到模型或代码仓库。手动粘贴、摘要和草稿功能可继续使用。</p>
       <button id="return-to-desk" class="quiet">返回手动文本工作台</button>
+    </section>
+    <section id="bot-view" class="view narrow" hidden>
+      <p class="intro">先试好回答，再连接测试群。当前仅验证本机规则和模型，不接收或发送真实微信消息。</p>
+      <div class="bot-status"><div><span class="category">微信渠道</span><h2 id="bot-channel">尚未连接，自动回复不可用</h2><p class="muted">接入服务的可用性和费用确认后，再核验小号身份、唯一群标识及真实 @ 信息。</p></div><button id="bot-stop" class="quiet">保持暂停</button></div>
+      <h2>只在一个群，被 @ 才回答</h2>
+      <p class="muted">私聊、其他群、自己的消息、群发 @所有人和手打的“@昵称”均不回复。只回答普通问答和聊天，不使用你的私人聊天、口吻规则、文件或 Codex 工具。</p>
+      <label for="bot-group">机器人测试群完整名称</label><input id="bot-group" maxlength="100" placeholder="填写已获准测试的群名">
+      <p class="muted">保存名称仅记录计划范围，连接后还须核验唯一群标识。</p>
+      <label for="bot-provider">机器人使用的模型</label><select id="bot-provider"><option value="deepseek">DeepSeek 官方</option><option value="aliyun">阿里百炼（北京）</option></select>
+      <div class="bot-actions"><button id="bot-save" class="secondary">保存机器人设置</button><button id="bot-enable" class="primary" disabled>等待微信渠道接入</button></div>
+      <hr><h2>在本机试一条</h2>
+      <p class="muted">请用虚构问题。仅“群内真正 @ 机器人”会提交给所选模型，费用计入现有月预算。其他场景只检查拦截规则，不调用模型。</p>
+      <label for="bot-scenario">测试场景</label><select id="bot-scenario"><option value="mentioned">群内真正 @ 机器人</option><option value="unmentioned">群内没有 @</option><option value="literal">手打“@昵称”</option><option value="other_group">来自其他群</option><option value="direct">来自私聊</option><option value="self">机器人自己发的消息</option><option value="at_all">@所有人</option></select>
+      <label for="bot-question">虚构测试问题</label><textarea id="bot-question" maxlength="2000" placeholder="例如：周末三个人在家，推荐一个简单的桌游玩法。"></textarea>
+      <button id="bot-preview" class="secondary">测试规则并生成预览（不发送）</button>
+      <div id="bot-preview-result" class="bot-preview" role="status" aria-live="polite" hidden></div>
+      <p class="scope">预览不保存问题或回答。真实接入后的问答最多保留 30 天；短期上下文仅使用同一人在这个群里最近 15 分钟的最多 3 轮成功问答。重复消息不重复处理，超时和发送结果不明时不自动重试。暂停不能撤回已提交给微信渠道的消息。</p>
     </section>
     <section id="voice-view" class="view narrow" hidden>
       <p class="intro">用你认可的说话方式写回复。规则由你确认，单次修改不会自动成为长期偏好。</p>

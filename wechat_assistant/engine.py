@@ -94,8 +94,44 @@ def checked_summary(data, lines):
 class Engine:
     def __init__(self, store, credentials, client):
         self.store, self.credentials, self.client = store, credentials, client
+        self.model = MeteredModel(store, credentials, client)
 
     def run(self, kind, provider, source, intent="", relationship="同事"):
+        voice = self.store.voice()
+        lines = source["body"].splitlines()
+        workflow = "wechat-message-summary" if kind == "summary" else "reply-in-my-voice"
+        task = {"operation": kind, "lines": [{"line": n + 1, "text": line} for n, line in enumerate(lines)],
+                "intent": intent, "relationship": relationship, "confirmed_voice_rules": voice["rules"]}
+        messages = [{"role": "system", "content": skill_text(workflow)},
+                    {"role": "user", "content": json.dumps(task, ensure_ascii=False)}]
+        data = parse_json(self.model.call(provider, kind, messages))
+        if kind == "summary":
+            data = checked_summary(data, lines)
+            if source.get("origin", {}).get("kind") == "tracememo":
+                data["scope"] = f"仅基于小号试验中手动读取的 {len(lines)} 条文字消息（最近 1 小时、最多 20 条）；未核实群聊历史完整性。"
+        elif kind == "voice":
+            if not isinstance(data.get("proposed_rules"), str) or not 1 <= len(data["proposed_rules"]) <= 4000:
+                raise AppError("模型未返回有效口吻规则提案。", 502)
+            data = {"proposed_rules": data["proposed_rules"], "confirmed": False}
+        else:
+            if not isinstance(data.get("message"), str) or not 1 <= len(data["message"]) <= 6000:
+                raise AppError("模型未返回有效回复草稿。", 502)
+            questions = data.get("questions", [])
+            if not isinstance(questions, list) or any(not isinstance(q, str) or len(q) > 1000 for q in questions):
+                raise AppError("模型草稿的待确认事项格式错误。", 502)
+            data = {"message": data["message"], "questions": questions[:10], "voice_version": voice["id"]}
+        result_id = self.store.save_result(source["id"], kind, data, provider)
+        return {"id": result_id, "source_id": source["id"], "kind": kind,
+                "payload": data, "provider": provider, "expires": source["expires"]}
+
+
+class MeteredModel:
+    """Share only provider calls and the atomic budget, never personal context."""
+
+    def __init__(self, store, credentials, client):
+        self.store, self.credentials, self.client = store, credentials, client
+
+    def call(self, provider, kind, messages):
         if provider not in PROVIDERS:
             raise AppError("请选择支持的模型服务商。")
         try:
@@ -104,13 +140,6 @@ class Engine:
             raise AppError("无法读取 Windows 凭据管理器，请检查当前用户会话。", 503) from None
         if not key:
             raise AppError("请先在模型设置中保存该服务商的 API Key。", 409)
-        voice = self.store.voice()
-        lines = source["body"].splitlines()
-        workflow = "wechat-message-summary" if kind == "summary" else "reply-in-my-voice"
-        task = {"operation": kind, "lines": [{"line": n + 1, "text": line} for n, line in enumerate(lines)],
-                "intent": intent, "relationship": relationship, "confirmed_voice_rules": voice["rules"]}
-        messages = [{"role": "system", "content": skill_text(workflow)},
-                    {"role": "user", "content": json.dumps(task, ensure_ascii=False)}]
         size = len(json.dumps(messages, ensure_ascii=False).encode("utf-8")) + 1024
         if size > 60000:
             raise AppError("本次内容过长，请缩短原文或口吻规则后再试。")
@@ -134,22 +163,4 @@ class Engine:
             self.store.settle(reservation, cost, inp, out)
         else:
             self.store.settle(reservation)
-        data = parse_json(response)
-        if kind == "summary":
-            data = checked_summary(data, lines)
-            if source.get("origin", {}).get("kind") == "tracememo":
-                data["scope"] = f"仅基于小号试验中手动读取的 {len(lines)} 条文字消息（最近 1 小时、最多 20 条）；未核实群聊历史完整性。"
-        elif kind == "voice":
-            if not isinstance(data.get("proposed_rules"), str) or not 1 <= len(data["proposed_rules"]) <= 4000:
-                raise AppError("模型未返回有效口吻规则提案。", 502)
-            data = {"proposed_rules": data["proposed_rules"], "confirmed": False}
-        else:
-            if not isinstance(data.get("message"), str) or not 1 <= len(data["message"]) <= 6000:
-                raise AppError("模型未返回有效回复草稿。", 502)
-            questions = data.get("questions", [])
-            if not isinstance(questions, list) or any(not isinstance(q, str) or len(q) > 1000 for q in questions):
-                raise AppError("模型草稿的待确认事项格式错误。", 502)
-            data = {"message": data["message"], "questions": questions[:10], "voice_version": voice["id"]}
-        result_id = self.store.save_result(source["id"], kind, data, provider)
-        return {"id": result_id, "source_id": source["id"], "kind": kind,
-                "payload": data, "provider": provider, "expires": source["expires"]}
+        return response

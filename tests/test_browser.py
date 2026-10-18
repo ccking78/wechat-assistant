@@ -59,6 +59,33 @@ def test_browser_workflow(tmp_path):
             page.wait_for_load_state("networkidle")
             page.screenshot(path=str(artifacts / "workbench-empty.png"), full_page=True)
             assert wechat.calls == 0
+            page.get_by_role("button", name="群机器人", exact=True).click()
+            expect(page.locator("#bot-channel")).to_have_text("尚未连接，自动回复不可用")
+            expect(page.locator("#bot-enable")).to_be_disabled()
+            page.get_by_label("机器人测试群完整名称", exact=True).fill("虚构机器人群")
+            page.get_by_role("button", name="保存机器人设置", exact=True).click()
+            page.get_by_text("机器人设置已保存；自动回复保持暂停，群身份尚待接入后核验。", exact=True).wait_for()
+            page.get_by_label("虚构测试问题", exact=True).fill("@虚构机器人 推荐一种小游戏")
+            page.get_by_label("测试场景", exact=True).select_option("literal")
+            page.get_by_role("button", name="测试规则并生成预览（不发送）", exact=True).click()
+            expect(page.locator("#bot-preview-result")).to_contain_text("已拦截 · 未调用模型")
+            assert model.calls == []
+            page.get_by_label("测试场景", exact=True).select_option("mentioned")
+            page.get_by_role("button", name="测试规则并生成预览（不发送）", exact=True).click()
+            expect(page.locator("#bot-preview-result")).to_contain_text("回复预览 · 没有发送")
+            assert model.calls[-1][0] == "deepseek"
+            page.get_by_label("机器人使用的模型", exact=True).select_option("aliyun")
+            page.get_by_role("button", name="保存机器人设置", exact=True).click()
+            expect(page.locator("#bot-save")).to_be_enabled()
+            page.get_by_role("button", name="测试规则并生成预览（不发送）", exact=True).click()
+            expect(page.locator("#bot-preview-result")).to_contain_text("回复预览 · 没有发送")
+            assert model.calls[-1][0] == "aliyun"
+            page.screenshot(path=str(artifacts / "group-bot-desktop.png"), full_page=True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.screenshot(path=str(artifacts / "group-bot-mobile.png"), full_page=True)
+            page.set_viewport_size({"width": 1500, "height": 1100})
+            model.calls.clear()
             page.get_by_role("button", name="微信接入", exact=True).click()
             assert trace_requests == []
             page.get_by_role("button", name="检查迹忆连接", exact=True).click()

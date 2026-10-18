@@ -13,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .engine import CowClient, Engine
+from .engine import CowClient, Engine, MeteredModel
+from .bot import BotStore, GroupBot
 from .settings import Credentials, PROVIDERS, WORK
 from .store import AppError, Store
 from .wechat import WeChatCheck, initial_status
@@ -72,11 +73,22 @@ class TrialPreview(StrictBody):
     trial_confirmed: StrictBool
 
 
-def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None, tracememo=None):
+class BotConfig(StrictBody):
+    group_name: str = Field(min_length=1, max_length=100)
+    provider: str
+
+
+class BotPreview(StrictBody):
+    text: str = Field(min_length=1, max_length=2000)
+    scenario: str
+
+
+def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None, tracememo=None, bot=None):
     store = store or Store(work / "data" / "assistant.sqlite3")
     credentials = credentials or Credentials()
     client = client or CowClient(work)
     engine = Engine(store, credentials, client)
+    bot = bot or GroupBot(BotStore(work / "bot" / "bot.sqlite3"), MeteredModel(store, credentials, client))
     token = secrets.token_urlsafe(32)
     gate = threading.Lock()
     wechat = wechat or WeChatCheck()
@@ -99,9 +111,11 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
             while True:
                 await asyncio.sleep(3600)
                 await asyncio.to_thread(store.cleanup)
+                await asyncio.to_thread(bot.store.cleanup)
         task = asyncio.create_task(clean_periodically())
         yield
         task.cancel()
+        bot.stop()
         try:
             await task
         except asyncio.CancelledError:
@@ -109,6 +123,7 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
 
     app = FastAPI(title="微信小助手", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.store, app.state.token = store, token
+    app.state.bot = bot
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
     @app.middleware("http")
@@ -172,6 +187,23 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
             return last_trace_check
         finally:
             trace_gate.release()
+
+    @app.get("/api/bot")
+    def bot_state():
+        return bot.state()
+
+    @app.post("/api/bot/config")
+    def bot_config(body: BotConfig):
+        return bot.configure(body.group_name, body.provider)
+
+    @app.post("/api/bot/preview")
+    def bot_preview(body: BotPreview):
+        return bot.preview(body.text, body.scenario)
+
+    @app.post("/api/bot/stop")
+    def bot_stop(body: EmptyBody):
+        bot.stop()
+        return {"enabled": False}
 
     @app.post("/api/tracememo/token")
     def save_tracememo_token(body: SaveKey):
@@ -289,7 +321,7 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
 
     @app.post("/api/cleanup")
     def cleanup():
-        return {"deleted": store.cleanup()}
+        return {"deleted": store.cleanup(), "bot_deleted": bot.store.cleanup()}
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

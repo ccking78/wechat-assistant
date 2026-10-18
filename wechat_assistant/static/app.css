@@ -645,6 +645,13 @@ footer {
 .trial-confirm input {width:18px;min-width:18px;height:18px;margin-top:4px;}
 textarea[readonly],input[readonly] {background:#f2f6f5;}
 #review-trace-preview {margin-top:12px;margin-bottom:10px;}
+.bot-status {display:flex;gap:24px;align-items:flex-start;border-bottom:1px solid var(--line,#dbe4df);margin-bottom:30px;padding-bottom:20px;}
+.bot-status h2 {margin:8px 0;}
+.bot-status button {flex-shrink:0;}
+.bot-actions {display:flex;flex-wrap:wrap;gap:12px;margin-top:20px;}
+.bot-preview {margin-top:20px;padding:20px;border-left:3px solid #247a67;background:#f2f6f5;white-space:pre-wrap;overflow-wrap:anywhere;}
+#bot-question {min-height:120px;}
+@media(max-width:700px) {.sidebar nav {flex-wrap:wrap;}.bot-status {flex-direction:column;gap:4px;}}
 @media(prefers-reduced-motion:reduce) {
   * {
     transition:none!important
