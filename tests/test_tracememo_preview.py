@@ -1,6 +1,7 @@
 """On-demand scope, review gate, message identity, and expiry through real HTTP seams."""
 
 import json
+import sqlite3
 
 import httpx
 import pytest
@@ -106,6 +107,10 @@ def test_preview_requires_explicit_selection_then_review_before_model(trial_app)
                 "text": source["body"], "source_id": source["id"]}
     assert client.post("/api/generate", json=generate).status_code == 409
     assert model.calls == []
+    omitted_id = {k: v for k, v in generate.items() if k != "source_id"}
+    assert client.post("/api/generate", json={**omitted_id, "reviewed": True}).status_code == 409
+    assert client.post("/api/generate", json={**omitted_id, "reviewed": True, "title": "改名导入"}).status_code == 409
+    assert model.calls == [] and len(store.history()) == 1
     assert client.post("/api/generate", json={**generate, "reviewed": True, "text": "更改正文"}).status_code == 409
     result = client.post("/api/generate", json={**generate, "reviewed": True})
     assert result.status_code == 200 and result.json()["source_id"] == source["id"]
@@ -196,3 +201,63 @@ def test_expired_snapshot_cannot_generate(trial_app):
     result = client.post("/api/generate", json={"kind": "summary", "provider": "deepseek", "title": GROUP,
                          "text": source["body"], "source_id": source["id"], "reviewed": True})
     assert result.status_code == 404 and model.calls == []
+
+
+def test_conflicting_reference_across_reads_rolls_back_entire_batch(tmp_path):
+    from wechat_assistant.store import AppError
+    store = Store(tmp_path / "conflict.db")
+    message = {"ref": "stable-reference", "timestamp": 1792300000000, "sender": "成员",
+               "text": "最初正文", "direction": "from_target"}
+    batch = {"messages": [message], "start": 1792296400, "end": 1792300000, "at_limit": False}
+    first = store.trace_preview("scope", GROUP, batch)
+    with pytest.raises(AppError, match="不一致"):
+        store.trace_preview("scope", GROUP, {**batch, "messages": [
+            {**message, "ref": "new-reference"}, {**message, "text": "冲突正文"}]})
+    assert store.get_source(first["source"]["id"])["body"].endswith("最初正文")
+    assert len(store.history()) == 1
+    with store.db() as db:
+        assert db.execute("SELECT COUNT(*) FROM trace_receipts").fetchone()[0] == 1
+
+
+def test_early_receipt_migrates_from_saved_line_without_expiry_extension(tmp_path):
+    from wechat_assistant.store import AppError
+    path = tmp_path / "early.db"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE trace_receipts (identity TEXT PRIMARY KEY, first_seen REAL NOT NULL, expires REAL NOT NULL)")
+    store = Store(path)
+    message = {"ref": "early-ref", "timestamp": 1792300000000, "sender": "成员",
+               "text": "已保存正文\n第二行", "direction": "from_target"}
+    batch = {"messages": [message], "start": 1792296400, "end": 1792300000, "at_limit": False}
+    first = store.trace_preview("scope", GROUP, batch)
+    legacy_origin = store.get_source(first["source"]["id"])["origin"]
+    legacy_origin.pop("scope_digest")
+    with store.db() as db:
+        db.execute("UPDATE trace_receipts SET digest=NULL")
+        db.execute("UPDATE trace_sources SET origin=?", (json.dumps(legacy_origin),))
+    reopened = Store(store.path)
+    same = reopened.trace_preview("scope", GROUP, batch)
+    assert same["known_count"] == 1 and same["source"]["expires"] == first["source"]["expires"]
+    with reopened.db() as db:
+        db.execute("UPDATE trace_receipts SET digest=NULL")
+    with pytest.raises(AppError, match="不一致"):
+        reopened.trace_preview("scope", GROUP, {**batch, "messages": [{**message, "text": "篡改正文"}]})
+
+
+def test_unscoped_legacy_source_cannot_prove_another_scopes_receipt(tmp_path):
+    from wechat_assistant.store import AppError
+    store = Store(tmp_path / "scopes.db")
+    message = {"ref": "same-reference", "timestamp": 1792300000000, "sender": "成员",
+               "text": "A 的正文", "direction": "from_target"}
+    batch = {"messages": [message], "start": 1792296400, "end": 1792300000, "at_limit": False}
+    first = store.trace_preview("scope-A", GROUP, batch)
+    other = store.trace_preview("scope-B", GROUP, {**batch, "messages": [{**message, "text": "B 的正文"}]})
+    with store.db() as db:
+        for source in [first["source"], other["source"]]:
+            origin = source["origin"].copy()
+            origin.pop("scope_digest")
+            db.execute("UPDATE trace_sources SET origin=? WHERE source_id=?", (json.dumps(origin), source["id"]))
+        db.execute("UPDATE trace_receipts SET digest=NULL")
+    store.delete_source(first["source"]["id"])
+    with pytest.raises(AppError, match="不一致"):
+        store.trace_preview("scope-A", GROUP, {**batch, "messages": [{**message, "text": "B 的正文"}]})
+    assert len(store.history()) == 1

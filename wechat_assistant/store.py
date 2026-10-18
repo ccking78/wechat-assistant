@@ -45,8 +45,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS trace_sources (
               source_id TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE, origin TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS trace_receipts (
-              identity TEXT PRIMARY KEY, first_seen REAL NOT NULL, expires REAL NOT NULL);
+              identity TEXT PRIMARY KEY, first_seen REAL NOT NULL, expires REAL NOT NULL, digest TEXT);
             """)
+            if "digest" not in {row[1] for row in db.execute("PRAGMA table_info(trace_receipts)")}:
+                db.execute("ALTER TABLE trace_receipts ADD COLUMN digest TEXT")
         self.cleanup()
 
     @contextmanager
@@ -88,6 +90,9 @@ class Store:
         fingerprint = hashlib.sha256((title + "\0" + body).encode()).hexdigest()
         now = self.clock()
         with self.db() as db:
+            if db.execute("""SELECT 1 FROM sources s JOIN trace_sources t ON t.source_id=s.id
+                             WHERE s.body=? LIMIT 1""", (body,)).fetchone():
+                raise AppError("这段文字属于已保存的迹忆预览，请从原记录核对后处理，不能作为新原文导入。", 409)
             db.execute("INSERT OR IGNORE INTO sources VALUES (?,?,?,?,?,?)",
                        (uuid.uuid4().hex, fingerprint, title, body, now, now + 30 * DAY))
             return dict(db.execute("SELECT * FROM sources WHERE fingerprint=?", (fingerprint,)).fetchone())
@@ -121,20 +126,28 @@ class Store:
         body = "\n".join(lines)
         if len(body) > 16000:
             raise AppError("这 20 条消息文字过长，超过单次原文上限；本次没有保存或截断原文。", 413)
-        fingerprint = hashlib.sha256(("tracememo\0" + scope_digest + json.dumps(messages, ensure_ascii=False,
-                                     sort_keys=True)).encode()).hexdigest()
-        origin = {"kind": "tracememo", "account_verification": "user_attested", "account_label": "小号试验",
+        fingerprint = self.trace_fingerprint(scope_digest, messages)
+        origin = {"kind": "tracememo", "scope_digest": scope_digest,
+                  "account_verification": "user_attested", "account_label": "小号试验",
                   "name": name, "start": batch["start"], "end": batch["end"],
                   "at_limit": batch["at_limit"], "messages": refs}
         new_count, expires = 0, now + 30 * DAY
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            for message in messages:
+            for message, line in zip(messages, lines):
                 identity = hashlib.sha256((scope_digest + "\0" + message["ref"]).encode()).hexdigest()
-                new_count += db.execute("INSERT OR IGNORE INTO trace_receipts VALUES (?,?,?)",
-                                        (identity, now, now + 30 * DAY)).rowcount
-                receipt = db.execute("SELECT expires FROM trace_receipts WHERE identity=?", (identity,)).fetchone()
-                expires = min(expires, receipt[0])
+                digest = self.trace_digest(message["timestamp"], message["direction"], line)
+                receipt = db.execute("SELECT expires,digest FROM trace_receipts WHERE identity=?", (identity,)).fetchone()
+                if receipt:
+                    previous = receipt["digest"] or self.legacy_trace_digest(db, scope_digest, name, message["ref"])
+                    if previous != digest:
+                        raise AppError("已读消息的引用与保存正文不一致，或旧记录无法核验；已停止并保留原预览。", 409)
+                    db.execute("UPDATE trace_receipts SET digest=? WHERE identity=? AND digest IS NULL", (digest, identity))
+                else:
+                    db.execute("INSERT INTO trace_receipts VALUES (?,?,?,?)", (identity, now, now + 30 * DAY, digest))
+                    new_count += 1
+                    receipt = {"expires": now + 30 * DAY}
+                expires = min(expires, receipt["expires"])
             existing = db.execute("SELECT id,expires FROM sources WHERE fingerprint=?", (fingerprint,)).fetchone()
             source_id = existing["id"] if existing else uuid.uuid4().hex
             if existing:
@@ -147,6 +160,54 @@ class Store:
         return {"source": self.get_source(source_id), "name": name, "count": len(messages),
                 "new_count": new_count, "known_count": len(messages) - new_count,
                 "at_limit": batch["at_limit"], "start": batch["start"], "end": batch["end"]}
+
+    @staticmethod
+    def trace_digest(timestamp, direction, line):
+        return hashlib.sha256(json.dumps([timestamp, direction, line], ensure_ascii=False).encode()).hexdigest()
+
+    @staticmethod
+    def trace_fingerprint(scope_digest, messages):
+        return hashlib.sha256(("tracememo\0" + scope_digest + json.dumps(messages, ensure_ascii=False,
+                              sort_keys=True)).encode()).hexdigest()
+
+    def legacy_scope_matches(self, scope_digest, row, origin):
+        if origin.get("scope_digest"):
+            return origin["scope_digest"] == scope_digest
+        # Old snapshots have no explicit scope. Reconstruct the full message batch
+        # and require its original scope-bound fingerprint; a matching name/ref is insufficient.
+        try:
+            lines, reconstructed = row["body"].splitlines(), []
+            for ref in origin["messages"]:
+                timestamp = datetime.fromtimestamp(ref["timestamp"] / 1000, ZoneInfo("Asia/Shanghai"))
+                sender = " ".join(ref["sender"].splitlines())
+                prefix = f"{timestamp:%Y-%m-%d %H:%M:%S} {sender}："
+                line = lines[ref["line"] - 1]
+                if not line.startswith(prefix):
+                    return False
+                reconstructed.append({"ref": ref["reference"], "timestamp": ref["timestamp"],
+                                      "sender": ref["sender"], "direction": ref["direction"],
+                                      "text": line[len(prefix):]})
+            for separator in (" ⏎ ", "\n", "\r\n"):
+                candidate = [{**m, "text": m["text"].replace(" ⏎ ", separator)} for m in reconstructed]
+                if self.trace_fingerprint(scope_digest, candidate) == row["fingerprint"]:
+                    return True
+        except (ValueError, KeyError, TypeError, IndexError):
+            pass
+        return False
+
+    def legacy_trace_digest(self, db, scope_digest, name, reference):
+        """Upgrade early trial receipts only when an unambiguous saved line proves its content."""
+        digests = set()
+        for row in db.execute("""SELECT s.body,s.fingerprint,t.origin FROM sources s JOIN trace_sources t ON t.source_id=s.id
+                                 WHERE json_extract(t.origin,'$.name')=?""", (name,)):
+            origin = json.loads(row["origin"])
+            if not self.legacy_scope_matches(scope_digest, row, origin):
+                continue
+            lines = row["body"].splitlines()
+            for ref in origin["messages"]:
+                if ref["reference"] == reference and 1 <= ref["line"] <= len(lines):
+                    digests.add(self.trace_digest(ref["timestamp"], ref["direction"], lines[ref["line"] - 1]))
+        return next(iter(digests)) if len(digests) == 1 else None
 
     def save_result(self, source_id, kind, payload, provider):
         source = self.get_source(source_id)
