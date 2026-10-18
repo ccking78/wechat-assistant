@@ -42,6 +42,10 @@ class Store:
               id INTEGER PRIMARY KEY AUTOINCREMENT, rules TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS wechat_bindings (
               id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS trace_sources (
+              source_id TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE, origin TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS trace_receipts (
+              identity TEXT PRIMARY KEY, first_seen REAL NOT NULL, expires REAL NOT NULL);
             """)
         self.cleanup()
 
@@ -64,6 +68,7 @@ class Store:
         now = self.clock()
         with self.db() as db:
             deleted = db.execute("DELETE FROM sources WHERE expires<=?", (now,)).rowcount
+            db.execute("DELETE FROM trace_receipts WHERE expires<=?", (now,))
             # Reservations survive crashes and remain charged conservatively.
             db.execute("UPDATE usage SET status='uncertain' WHERE status='reserved' AND created<?", (now - 300,))
             db.execute("DELETE FROM usage WHERE created<?", (now - 90 * DAY,))
@@ -91,9 +96,57 @@ class Store:
         self.cleanup()
         with self.db() as db:
             row = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
+            origin = db.execute("SELECT origin FROM trace_sources WHERE source_id=?", (source_id,)).fetchone()
         if not row:
             raise AppError("原文不存在或已超过保留期限，请重新导入。", 404)
-        return dict(row)
+        return {**dict(row), **({"origin": json.loads(origin[0])} if origin else {})}
+
+    def trace_preview(self, scope_digest, name, batch):
+        """Keep distinct message IDs, reuse snapshots, inherit earliest receipt expiry."""
+        self.cleanup()
+        messages = batch["messages"]
+        if not messages:
+            return {"source": None, "count": 0, "new_count": 0, "known_count": 0,
+                    "at_limit": False, "name": name, "start": batch["start"], "end": batch["end"]}
+        now = self.clock()
+        lines, refs = [], []
+        for index, message in enumerate(messages, 1):
+            local_time = datetime.fromtimestamp(message["timestamp"] / 1000, ZoneInfo("Asia/Shanghai"))
+            # One display line per message; the original opaque reference remains in local metadata.
+            sender = " ".join(message["sender"].splitlines())
+            text = " ⏎ ".join(message["text"].splitlines())
+            lines.append(f"{local_time:%Y-%m-%d %H:%M:%S} {sender}：{text}")
+            refs.append({"line": index, "reference": message["ref"], "timestamp": message["timestamp"],
+                         "sender": message["sender"], "direction": message["direction"]})
+        body = "\n".join(lines)
+        if len(body) > 16000:
+            raise AppError("这 20 条消息文字过长，超过单次原文上限；本次没有保存或截断原文。", 413)
+        fingerprint = hashlib.sha256(("tracememo\0" + scope_digest + json.dumps(messages, ensure_ascii=False,
+                                     sort_keys=True)).encode()).hexdigest()
+        origin = {"kind": "tracememo", "account_verification": "user_attested", "account_label": "小号试验",
+                  "name": name, "start": batch["start"], "end": batch["end"],
+                  "at_limit": batch["at_limit"], "messages": refs}
+        new_count, expires = 0, now + 30 * DAY
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for message in messages:
+                identity = hashlib.sha256((scope_digest + "\0" + message["ref"]).encode()).hexdigest()
+                new_count += db.execute("INSERT OR IGNORE INTO trace_receipts VALUES (?,?,?)",
+                                        (identity, now, now + 30 * DAY)).rowcount
+                receipt = db.execute("SELECT expires FROM trace_receipts WHERE identity=?", (identity,)).fetchone()
+                expires = min(expires, receipt[0])
+            existing = db.execute("SELECT id,expires FROM sources WHERE fingerprint=?", (fingerprint,)).fetchone()
+            source_id = existing["id"] if existing else uuid.uuid4().hex
+            if existing:
+                expires = min(expires, existing["expires"])
+                db.execute("UPDATE sources SET expires=? WHERE id=?", (expires, source_id))
+                db.execute("UPDATE results SET expires=min(expires,?) WHERE source_id=?", (expires, source_id))
+            else:
+                db.execute("INSERT INTO sources VALUES (?,?,?,?,?,?)", (source_id, fingerprint, name, body, now, expires))
+                db.execute("INSERT INTO trace_sources VALUES (?,?)", (source_id, json.dumps(origin, ensure_ascii=False)))
+        return {"source": self.get_source(source_id), "name": name, "count": len(messages),
+                "new_count": new_count, "known_count": len(messages) - new_count,
+                "at_limit": batch["at_limit"], "start": batch["start"], "end": batch["end"]}
 
     def save_result(self, source_id, kind, payload, provider):
         source = self.get_source(source_id)

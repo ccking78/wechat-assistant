@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="app-token"]').content;
-let state, sourceId = null, busy = false;
+let state, sourceId = null, sourceOrigin = null, traceReviewed = false, trialTicket = null, busy = false;
 const titles = {desk:["消息工作台","先看重点，再慢慢回复。"],wechat:["微信接入","先确认能否可靠读取。"],voice:["我的口吻","把说话习惯，留给自己。"],settings:["模型与用量","选一个合适的模型。"]};
 const categories = {important:"重要事项",reply:"待回复",todo:"待办",deadline:"明确截止时间"};
 function node(tag, text, cls) { const el = document.createElement(tag); if(text !== undefined) el.textContent=text; if(cls) el.className=cls; return el; }
@@ -24,12 +24,27 @@ function setBusy(value, label="处理中…") {
   for(const id of ["summarize","draft","propose-voice","source-text","source-title","intent","relationship","provider","example","voice-samples"]) $(id).disabled=value;
   $("summarize").textContent=value?label:"生成摘要";
   $("draft").textContent=value?label:"生成回复草稿";
+  if(!value && sourceOrigin?.kind==="tracememo" && !traceReviewed) {$("summarize").disabled=true;$("draft").disabled=true;}
 }
 function clearResults() {
-  sourceId=null; $("summary").replaceChildren(); $("summary").hidden=true; $("summary-empty").hidden=false;
+  sourceId=null;sourceOrigin=null;traceReviewed=false;$("source-title").readOnly=false;$("source-text").readOnly=false;$("review-trace-preview").hidden=true;
+  $("source-hint").textContent="粘贴文字即可开始。原文只用于你主动发起的处理。";$("source-input-label").textContent="粘贴聊天内容";
+  $("summary").replaceChildren(); $("summary").hidden=true; $("summary-empty").hidden=false;
   $("draft-text").value=""; $("questions").replaceChildren(); $("save-draft").disabled=true;
   $("draft-state").textContent="本批只起草，不发送微信。";
+  if(!busy){$("summarize").disabled=false;$("draft").disabled=false;}
 }
+function setSourceOrigin(data) {
+  sourceOrigin=data.origin || null;traceReviewed=false;
+  const trace=sourceOrigin?.kind==="tracememo";
+  $("source-title").readOnly=trace;$("source-text").readOnly=trace;$("review-trace-preview").hidden=!trace;
+  $("source-input-label").textContent=trace?"读取的聊天文字（只读）":"粘贴聊天内容";
+  $("source-hint").textContent=trace?"先核对群名、发送人和文字。原文中的换行显示为 ⏎；确认后才提交给所选模型。":"粘贴文字即可开始。原文只用于你主动发起的处理。";
+  $("source-scope").textContent=(trace?"小号群聊文字预览 · 最近 1 小时，最多 20 条 · ":"手动提供的文字 · ")+"到期 "+new Date(data.expires*1000).toLocaleDateString("zh-CN");
+  if(trace){$("summarize").disabled=true;$("draft").disabled=true;}
+}
+function resetTrialSelection() {trialTicket=null;$("trial-confirm").checked=false;$("read-trial-group").disabled=true;}
+function updateTrialButton() {$("read-trial-group").disabled=!trialTicket || !$("trial-confirm").checked || busy;}
 function updateCount() { $("line-count").textContent=($("source-text").value?$("source-text").value.split("\n").length:0)+" 行"; }
 function sourceChanged() { clearResults(); updateCount(); $("source-scope").textContent="尚未读取微信；仅处理粘贴的文字。"; }
 function renderSummary(payload) {
@@ -106,16 +121,16 @@ function renderHistory() {
     });row.append(open,remove);$("history").append(row);
   }
 }
-async function loadHistory(id) {
-  if(busy)return;
+async function loadHistory(id, fromPreview=false) {
+  if(busy && !fromPreview)return;
   try {
     const data=await api("/api/sources/"+id); clearResults(); view("desk");
     $("source-title").value=data.title;$("source-text").value=data.body;updateCount();sourceId=id;
+    setSourceOrigin(data);
     for(const result of data.results) {
       if(result.kind==="summary")renderSummary(result.payload);
       if(["draft","edited_draft"].includes(result.kind))renderDraft(result.payload);
     }
-    $("source-scope").textContent="手动提供的文字 · 到期 "+new Date(data.expires*1000).toLocaleDateString("zh-CN");
     notice("已打开保存记录，可继续处理或修改草稿。");
   }catch(e){notice(e.message,true);}
 }
@@ -149,30 +164,53 @@ async function generate(kind) {
   const text=samples?$("voice-samples").value:$("source-text").value;
   if(!text.trim()){notice(samples?"请先粘贴本人回复样本。":"请先粘贴聊天文字。",true);return;}
   if(kind==="draft"&&!$("intent").value.trim()){notice("请先说明这次想表达什么。",true);$("intent").focus();return;}
+  if(!samples && sourceOrigin?.kind==="tracememo" && !traceReviewed){notice("请先核对原文，并点击原文下方的确认按钮。",true);return;}
   const provider=$("provider").value;
   if(!state.providers.find(p=>p.id===provider)?.configured){view("settings");notice("请先保存所选服务商的 API Key，再生成内容。",true);return;}
   setBusy(true);notice("正在处理，本次内容将提交给你选择的模型服务商。");
   try {
-    const result=await post("/api/generate",{kind,provider,text,title:samples?"本人口吻样本":$("source-title").value,intent:$("intent").value,relationship:$("relationship").value});
+    const result=await post("/api/generate",{kind,provider,text,title:samples?"本人口吻样本":$("source-title").value,intent:$("intent").value,relationship:$("relationship").value,...(!samples && sourceId?{source_id:sourceId,reviewed:traceReviewed}:{})});
     if(samples){$("voice-rules").value=result.payload.proposed_rules;$("proposal-note").hidden=false;notice("规则提案已生成，请审核后保存。");}
-    else{sourceId=result.source_id;$("source-scope").textContent="手动提供的文字 · 到期 "+new Date(result.expires*1000).toLocaleDateString("zh-CN");if(kind==="summary")renderSummary(result.payload);else renderDraft(result.payload);notice(kind==="summary"?"摘要已生成，点击引用可核对原文。":"草稿已生成，可修改后复制。");}
+    else{sourceId=result.source_id;$("source-scope").textContent=(sourceOrigin?.kind==="tracememo"?"小号群聊文字预览":"手动提供的文字")+" · 到期 "+new Date(result.expires*1000).toLocaleDateString("zh-CN");if(kind==="summary")renderSummary(result.payload);else renderDraft(result.payload);notice(kind==="summary"?"摘要已生成，点击引用可核对原文。":"草稿已生成，可修改后复制。");}
     await refresh();
   }catch(e){notice(e.message,true);await refresh().catch(()=>{});}finally{setBusy(false);}
 }
 document.querySelectorAll(".nav").forEach(b=>b.addEventListener("click",()=>view(b.dataset.view)));
 $("open-settings").addEventListener("click",()=>view("settings"));
 $("return-to-desk").addEventListener("click",()=>view("desk"));
+$("review-trace-preview").addEventListener("click",()=>{
+  traceReviewed=true;$("review-trace-preview").hidden=true;setBusy(false);
+  notice("原文已确认。点击生成摘要或草稿时，才会提交给你选择的模型。");
+});
+$("trial-group-name").addEventListener("input",()=>{resetTrialSelection();$("trial-group-status").textContent="群名已变更，请重新核验。";});
+$("trial-confirm").addEventListener("change",updateTrialButton);
+$("lookup-trial-group").addEventListener("click",async()=>{
+  const button=$("lookup-trial-group");if(busy)return;button.disabled=true;resetTrialSelection();$("trial-group-name").disabled=true;$("trial-confirm").disabled=true;
+  $("trial-group-status").textContent="正在核验…";
+  try{const result=await post("/api/tracememo/group",{name:$("trial-group-name").value});trialTicket=result.ticket;$("trial-group-status").textContent=`已唯一匹配「${result.name}」。5 分钟内有效；读取前请确认仍连接小号。`;updateTrialButton();}
+  catch(e){$("trial-group-status").textContent="核验未完成；没有读取聊天。";notice(e.message,true);}finally{button.disabled=false;$("trial-group-name").disabled=false;$("trial-confirm").disabled=false;}
+});
+$("read-trial-group").addEventListener("click",async()=>{
+  if(busy || !trialTicket || !$("trial-confirm").checked)return;
+  const ticket=trialTicket;resetTrialSelection();setBusy(true,"读取原文…");$("lookup-trial-group").disabled=true;
+  try{const result=await post("/api/tracememo/preview",{ticket,trial_confirmed:true});
+    $("trial-group-status").textContent=`本次读取 ${result.count} 条；再次读取需重新核验群名。`;
+    if(result.source){await loadHistory(result.source.id,true);notice(`已读取 ${result.count} 条文字（新识别 ${result.new_count} 条、曾读取 ${result.known_count} 条）。请核对原文，尚未调用模型。`);}
+    else notice("最近 1 小时没有返回文字消息；未自动扩大时间范围或调用模型。");
+    await refresh();
+  }catch(e){notice(e.message,true);}finally{setBusy(false);$("lookup-trial-group").disabled=false;updateTrialButton();}
+});
 $("check-tracememo").addEventListener("click",async()=>{
   const button=$("check-tracememo");button.disabled=true;button.textContent="正在检查…";
   try{await post("/api/tracememo/check",{});await refresh();notice("迹忆状态已同步；没有读取聊天或调用模型。");}catch(e){notice(e.message,true);}finally{button.disabled=false;button.textContent="检查迹忆连接";}
 });
 $("save-tracememo-token").addEventListener("click",async()=>{
   const button=$("save-tracememo-token");button.disabled=true;
-  try{if(!$("tracememo-token").value.trim())throw Error("请先粘贴迹忆 API Token。");await post("/api/tracememo/token",{key:$("tracememo-token").value});$("tracememo-token").value="";await refresh();notice("Token 已保存，请点击检查迹忆连接。");}catch(e){notice(e.message,true);}finally{button.disabled=false;}
+  try{if(!$("tracememo-token").value.trim())throw Error("请先粘贴迹忆 API Token。");await post("/api/tracememo/token",{key:$("tracememo-token").value});resetTrialSelection();$("tracememo-token").value="";await refresh();notice("Token 已保存，请点击检查迹忆连接。");}catch(e){notice(e.message,true);}finally{button.disabled=false;}
 });
 $("clear-tracememo-token").addEventListener("click",async()=>{
   const button=$("clear-tracememo-token");button.disabled=true;
-  try{await post("/api/tracememo/token",{key:""});$("tracememo-token").value="";await refresh();notice("工作台保存的迹忆 Token 已清除。");}catch(e){notice(e.message,true);}finally{button.disabled=false;}
+  try{await post("/api/tracememo/token",{key:""});resetTrialSelection();$("tracememo-token").value="";await refresh();notice("工作台保存的迹忆 Token 已清除。");}catch(e){notice(e.message,true);}finally{button.disabled=false;}
 });
 $("check-wechat").addEventListener("click",async()=>{
   const button=$("check-wechat");button.disabled=true;button.textContent="正在检查…";

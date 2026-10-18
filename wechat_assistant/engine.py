@@ -137,6 +137,8 @@ class Engine:
         data = parse_json(response)
         if kind == "summary":
             data = checked_summary(data, lines)
+            if source.get("origin", {}).get("kind") == "tracememo":
+                data["scope"] = f"仅基于小号试验中手动读取的 {len(lines)} 条文字消息（最近 1 小时、最多 20 条）；未核实群聊历史完整性。"
         elif kind == "voice":
             if not isinstance(data.get("proposed_rules"), str) or not 1 <= len(data["proposed_rules"]) <= 4000:
                 raise AppError("模型未返回有效口吻规则提案。", 502)

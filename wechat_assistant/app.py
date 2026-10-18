@@ -1,4 +1,4 @@
-"""Loopback-only workbench and metadata-only WeChat compatibility checks."""
+"""Loopback workbench with explicit, bounded small-account group previews."""
 
 import asyncio
 import secrets
@@ -10,14 +10,14 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .engine import CowClient, Engine
 from .settings import Credentials, PROVIDERS, WORK
 from .store import AppError, Store
 from .wechat import WeChatCheck, initial_status
-from .tracememo import CREDENTIAL_NAME, TraceMemoReader, initial_status as initial_tracememo_status, validate_token
+from .tracememo import CREDENTIAL_NAME, TraceMemoReader, TraceMemoTrial, initial_status as initial_tracememo_status, validate_token
 
 STATIC = Path(__file__).parent / "static"
 
@@ -33,6 +33,8 @@ class Generate(StrictBody):
     text: str = Field(min_length=1, max_length=16000)
     intent: str = Field(default="", max_length=1000)
     relationship: str = Field(default="同事", max_length=40)
+    source_id: str | None = Field(default=None, min_length=1, max_length=64)
+    reviewed: StrictBool = False
 
 
 class SaveDraft(StrictBody):
@@ -61,6 +63,15 @@ class EmptyBody(StrictBody):
     pass
 
 
+class TrialGroup(StrictBody):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class TrialPreview(StrictBody):
+    ticket: str = Field(min_length=1, max_length=100)
+    trial_confirmed: StrictBool
+
+
 def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None, tracememo=None):
     store = store or Store(work / "data" / "assistant.sqlite3")
     credentials = credentials or Credentials()
@@ -74,6 +85,7 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
     tracememo = tracememo or TraceMemoReader()
     trace_gate = threading.Lock()
     last_trace_check = initial_tracememo_status()
+    trace_trial = TraceMemoTrial(tracememo, store)
 
     def trace_token():
         try:
@@ -173,7 +185,26 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
             except Exception:
                 raise AppError("Token 未能写入 Windows 凭据管理器，请检查当前用户会话。", 503) from None
             last_trace_check = initial_tracememo_status()
+            trace_trial.invalidate()
             return {"configured": bool(value)}
+        finally:
+            trace_gate.release()
+
+    @app.post("/api/tracememo/group")
+    def lookup_trial_group(body: TrialGroup):
+        if not trace_gate.acquire(blocking=False):
+            raise AppError("迹忆操作正在进行，请稍后再试。", 409)
+        try:
+            return trace_trial.lookup(trace_token(), body.name)
+        finally:
+            trace_gate.release()
+
+    @app.post("/api/tracememo/preview")
+    def preview_trial_group(body: TrialPreview):
+        if not trace_gate.acquire(blocking=False):
+            raise AppError("迹忆操作正在进行，请稍后再试。", 409)
+        try:
+            return trace_trial.preview(trace_token(), body.ticket, body.trial_confirmed)
         finally:
             trace_gate.release()
 
@@ -230,7 +261,14 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
         if not gate.acquire(blocking=False):
             raise AppError("上一项任务还在处理中，请稍后再试。", 409)
         try:
-            source = store.source(body.title.strip() or "手动导入", body.text)
+            if body.source_id:
+                source = store.get_source(body.source_id)
+                if body.text != source["body"] or body.title.strip() != source["title"]:
+                    raise AppError("原文与保存的预览不一致，请重新打开记录后处理。", 409)
+                if source.get("origin", {}).get("kind") == "tracememo" and not body.reviewed:
+                    raise AppError("请先核对预览原文，再确认提交给所选模型。", 409)
+            else:
+                source = store.source(body.title.strip() or "手动导入", body.text)
             return engine.run(body.kind, body.provider, source, body.intent, body.relationship)
         finally:
             gate.release()

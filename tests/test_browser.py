@@ -13,6 +13,7 @@ from wechat_assistant.app import create_app
 from wechat_assistant.tracememo import TraceMemoReader
 from test_workflows import FixtureModel, MemoryCredentials
 from test_wechat import UnavailableWeChat
+from test_tracememo_preview import TraceFixture, GROUP
 
 
 @pytest.mark.skipif(os.environ.get("RUN_BROWSER_TESTS") != "1", reason="Opt-in Chromium integration test")
@@ -25,6 +26,7 @@ def test_browser_workflow(tmp_path):
     wechat = UnavailableWeChat()
     trace_requests = []
     trace_ready = False
+    preview_fixture = TraceFixture()
 
     def trace_handler(request):
         trace_requests.append(request.url.path)
@@ -32,8 +34,9 @@ def test_browser_workflow(tmp_path):
             return httpx.Response(200, json={"ok": True, "ready": trace_ready,
                 "service": "TraceMemo Reader", "version": "2.5.1",
                 "skill": {"version": "1.3.0", "available": True}})
-        assert request.url.path.endswith("/skill/tracememo-reader")
-        return httpx.Response(200, json={"version": "1.3.0"})
+        if request.url.path.endswith("/skill/tracememo-reader"):
+            return httpx.Response(200, json={"version": "1.3.0"})
+        return preview_fixture(request)
 
     app = create_app(tmp_path, MemoryCredentials(), model, wechat=wechat,
                      tracememo=TraceMemoReader(httpx.MockTransport(trace_handler)))
@@ -68,6 +71,24 @@ def test_browser_workflow(tmp_path):
             page.get_by_role("button", name="检查迹忆连接", exact=True).click()
             expect(page.locator("#tracememo-status")).to_have_text("迹忆连接已验证")
             page.screenshot(path=str(artifacts / "tracememo-connection.png"), full_page=True)
+            page.get_by_label("测试群完整名称", exact=True).fill(GROUP)
+            page.get_by_role("button", name="核验测试群", exact=True).click()
+            expect(page.locator("#trial-group-status")).to_contain_text("已唯一匹配")
+            expect(page.get_by_role("button", name="读取文字并预览", exact=True)).to_be_disabled()
+            page.locator("#trial-confirm").check()
+            page.get_by_role("button", name="读取文字并预览", exact=True).click()
+            expect(page.locator("#source-title")).to_have_value(GROUP)
+            expect(page.locator("#source-text")).to_have_attribute("readonly", "")
+            expect(page.get_by_role("button", name="生成摘要", exact=True)).to_be_disabled()
+            assert model.calls == []
+            page.screenshot(path=str(artifacts / "tracememo-preview.png"), full_page=True)
+            page.get_by_role("button", name="已核对原文，允许生成摘要或草稿", exact=True).click()
+            page.get_by_role("button", name="生成摘要", exact=True).click()
+            page.get_by_text("摘要已生成，点击引用可核对原文。", exact=True).wait_for()
+            expect(page.locator("#summary .scope")).to_contain_text("小号试验")
+            assert len(model.calls) == 1
+            model.calls.clear()
+            page.get_by_role("button", name="微信接入", exact=True).click()
             page.get_by_role("button", name="检查兼容性", exact=True).click()
             page.get_by_text("兼容性检查完成；没有读取微信消息。", exact=True).wait_for()
             expect(page.locator("#wechat-status")).to_have_text("当前微信无法通过控件读取")

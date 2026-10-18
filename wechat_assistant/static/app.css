@@ -641,6 +641,10 @@ footer {
     grid-template-columns:75px 1fr
   }
 }
+.trial-confirm {display:flex;align-items:flex-start;gap:10px;line-height:1.7;}
+.trial-confirm input {width:18px;min-width:18px;height:18px;margin-top:4px;}
+textarea[readonly],input[readonly] {background:#f2f6f5;}
+#review-trace-preview {margin-top:12px;margin-bottom:10px;}
 @media(prefers-reduced-motion:reduce) {
   * {
     transition:none!important
