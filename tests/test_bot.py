@@ -194,3 +194,45 @@ def test_model_failure_does_not_send_or_leak_secret(fixture):
     assert "secret" not in json.dumps(result)
     assert sends == []
     assert bot.handle(event)["reason"] == "duplicate"
+
+
+@pytest.mark.parametrize("mentions,evidence", [((), "unknown"), ((), "inferred"),
+    (("bot-account",), "native_ids"), (("announcement@all",), "unknown")])
+def test_all_text_mode_replies_without_mention_requirement(fixture, mentions, evidence):
+    bot, event, model, sends, _, _ = fixture
+    bot.store.configure("虚构测试群", "deepseek", "all_text")
+    event = replace(event, native_mentions=mentions, mention_evidence=evidence)
+    assert bot.handle(event)["status"] == "submitted"
+    assert len(sends) == len(model.calls) == 1
+
+
+@pytest.mark.parametrize("changes", [{"is_direct": True}, {"room_id": "other"},
+    {"account_id": "other"}, {"is_self": True}, {"kind": "system"}, {"kind": "image"}])
+def test_all_text_keeps_scope_self_and_type_restrictions(fixture, changes):
+    bot, event, model, sends, _, _ = fixture
+    bot.store.configure("虚构测试群", "deepseek", "all_text")
+    assert bot.handle(replace(event, **changes))["status"] == "ignored"
+    assert model.calls == sends == []
+
+
+def test_all_text_api_and_old_config_does_not_silently_widen(tmp_path):
+    model = FixtureModel()
+    app = create_app(tmp_path, MemoryCredentials(), model)
+    with TestClient(app) as client:
+        client.headers["X-App-Token"] = app.state.token
+        assert client.get("/api/bot").json()["trigger"] == "mentions"
+        data = {"group_name": "虚构测试群", "provider": "deepseek", "trigger": "all_text"}
+        assert client.post("/api/bot/config", json=data).status_code == 200
+        response = client.post("/api/bot/preview", json={"text": "普通文字", "scenario": "unmentioned"})
+        assert response.json()["status"] == "preview" and not response.json()["sent"]
+        assert client.post("/api/bot/config", json={**data, "trigger": "typo"}).status_code == 400
+        assert client.post("/api/bot/channel/enable", json={"session": "guessed"}).status_code == 409
+
+
+def test_messages_before_activation_never_replay(fixture):
+    bot, event, model, sends, now, _ = fixture
+    now[0] += 2
+    bot.stop()
+    bot.enable()
+    assert bot.handle(event)["reason"] == "before_activation"
+    assert model.calls == sends == []

@@ -80,6 +80,13 @@ def test_browser_workflow(tmp_path):
             page.get_by_role("button", name="测试规则并生成预览（不发送）", exact=True).click()
             expect(page.locator("#bot-preview-result")).to_contain_text("回复预览 · 没有发送")
             assert model.calls[-1][0] == "aliyun"
+            page.get_by_label("回复触发方式", exact=True).select_option("all_text")
+            page.get_by_role("button", name="保存机器人设置", exact=True).click()
+            expect(page.locator("#bot-save")).to_be_enabled()
+            page.get_by_label("测试场景", exact=True).select_option("unmentioned")
+            page.get_by_role("button", name="测试规则并生成预览（不发送）", exact=True).click()
+            expect(page.locator("#bot-preview-result")).to_contain_text("回复预览 · 没有发送")
+            assert app.state.bot.store.config()["trigger"] == "all_text"
             page.screenshot(path=str(artifacts / "group-bot-desktop.png"), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

@@ -76,16 +76,20 @@
       <button id="return-to-desk" class="quiet">返回手动文本工作台</button>
     </section>
     <section id="bot-view" class="view narrow" hidden>
-      <p class="intro">先试好回答，再连接测试群。当前仅验证本机规则和模型，不接收或发送真实微信消息。</p>
-      <div class="bot-status"><div><span class="category">微信渠道</span><h2 id="bot-channel">尚未连接，自动回复不可用</h2><p class="muted">接入服务的可用性和费用确认后，再核验小号身份、唯一群标识及真实 @ 信息。</p></div><button id="bot-stop" class="quiet">保持暂停</button></div>
-      <h2>只在一个群，被 @ 才回答</h2>
-      <p class="muted">私聊、其他群、自己的消息、群发 @所有人和手打的“@昵称”均不回复。只回答普通问答和聊天，不使用你的私人聊天、口吻规则、文件或 Codex 工具。</p>
+      <p class="intro">先连接小号并核验测试群，手动启用后才自动回复。本机预览不会发送微信消息。</p>
+      <div class="bot-status"><div><span class="category">免费 Web 接入</span><h2 id="bot-channel">尚未连接，自动回复不可用</h2><p id="bot-channel-detail" class="muted">不收取接入授权费；模型费用仍计入月预算。账号能否登录需要实测。</p></div><button id="bot-stop" class="quiet">暂停回复</button></div>
+      <div class="bot-actions"><button id="bot-connect" class="secondary">连接免费微信渠道</button><button id="bot-disconnect" class="quiet">断开渠道</button></div>
+      <img id="bot-qr" width="240" height="240" alt="使用机器人小号扫码登录免费微信渠道" hidden>
+      <p id="bot-account" class="muted"></p><button id="bot-confirm" class="secondary" disabled>确认是小号并核验测试群</button>
+      <hr><h2>只在指定测试群回答</h2>
+      <p class="muted">可选择群内普通文字都会回复，@ 或不 @ 均可。私聊、其他群、自己的消息、系统通知和非文字内容不回复。只回答普通问答和聊天，不使用你的私人聊天、口吻规则、文件或 Codex 工具。</p>
       <label for="bot-group">机器人测试群完整名称</label><input id="bot-group" maxlength="100" placeholder="填写已获准测试的群名">
       <p class="muted">保存名称仅记录计划范围，连接后还须核验唯一群标识。</p>
       <label for="bot-provider">机器人使用的模型</label><select id="bot-provider"><option value="deepseek">DeepSeek 官方</option><option value="aliyun">阿里百炼（北京）</option></select>
+      <label for="bot-trigger">回复触发方式</label><select id="bot-trigger"><option value="mentions">仅真正 @ 我（仅供预览）</option><option value="all_text">群内普通文字都会回复（免费渠道）</option></select>
       <div class="bot-actions"><button id="bot-save" class="secondary">保存机器人设置</button><button id="bot-enable" class="primary" disabled>等待微信渠道接入</button></div>
       <hr><h2>在本机试一条</h2>
-      <p class="muted">请用虚构问题。仅“群内真正 @ 机器人”会提交给所选模型，费用计入现有月预算。其他场景只检查拦截规则，不调用模型。</p>
+      <p class="muted">请用虚构问题。符合已保存触发方式的场景会提交给所选模型，费用计入现有月预算。私聊、其他群和自发消息只检查拦截规则，不调用模型。</p>
       <label for="bot-scenario">测试场景</label><select id="bot-scenario"><option value="mentioned">群内真正 @ 机器人</option><option value="unmentioned">群内没有 @</option><option value="literal">手打“@昵称”</option><option value="other_group">来自其他群</option><option value="direct">来自私聊</option><option value="self">机器人自己发的消息</option><option value="at_all">@所有人</option></select>
       <label for="bot-question">虚构测试问题</label><textarea id="bot-question" maxlength="2000" placeholder="例如：周末三个人在家，推荐一个简单的桌游玩法。"></textarea>
       <button id="bot-preview" class="secondary">测试规则并生成预览（不发送）</button>

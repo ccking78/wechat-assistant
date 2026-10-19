@@ -10,6 +10,8 @@
 
 2026-10-19：用户已确认小号试读功能正常，优先开发群机器人。新增“群机器人”本机设置、规则模拟和问答预览，复用现有模型预算，独立保存机器人数据。用户尚无接入服务 Token，选择先完成本机功能；**真实群接入和自动回复仍关闭**，未安装或购买协议服务，未发送微信消息。详见 [本批记录](docs/group-bot.md)。
 
+最新路线：用户改为测试群内“@ 或不 @ 均可回复”，采用免费 Wechaty Web 接入。已安装固定依赖、接入扫码/小号确认/唯一群绑定/启停流程，真实登录二维码已生成；尚待用户扫码及实际群收发验收，自动回复保持关闭。无需付费 Puppet Token，模型费用仍按既有预算计算。详见 [免费群机器人](docs/free-web-bot.md)。
+
 ```powershell
 .\scripts\start.ps1
 ```
@@ -23,6 +25,7 @@
 - [迹忆安装、连接栏与待完成项](docs/tracememo-connection.md)
 - [小号测试群文字预览与账号核验限制](docs/tracememo-preview.md)
 - [群机器人本机预览、验证与接入前置条件](docs/group-bot.md)
+- [免费 Web 群机器人安装与验收](docs/free-web-bot.md)
 - [渠道当前可用性、费用边界与官方询问稿](research/wechat-channel-availability-2026-10-19.md)
 - [调研资料](research/)
 

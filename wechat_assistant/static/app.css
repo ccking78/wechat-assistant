@@ -651,6 +651,9 @@ textarea[readonly],input[readonly] {background:#f2f6f5;}
 .bot-actions {display:flex;flex-wrap:wrap;gap:12px;margin-top:20px;}
 .bot-preview {margin-top:20px;padding:20px;border-left:3px solid #247a67;background:#f2f6f5;white-space:pre-wrap;overflow-wrap:anywhere;}
 #bot-question {min-height:120px;}
+#bot-qr {display:block;background:white;margin:20px 0;max-width:100%;object-fit:contain;}
+#bot-qr[hidden] {display:none;}
+#bot-account {overflow-wrap:anywhere;}
 @media(max-width:700px) {.sidebar nav {flex-wrap:wrap;}.bot-status {flex-direction:column;gap:4px;}}
 @media(prefers-reduced-motion:reduce) {
   * {

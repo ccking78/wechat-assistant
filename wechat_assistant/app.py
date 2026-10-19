@@ -15,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .engine import CowClient, Engine, MeteredModel
 from .bot import BotStore, GroupBot
+from .web_bridge import WebBridge
 from .settings import Credentials, PROVIDERS, WORK
 from .store import AppError, Store
 from .wechat import WeChatCheck, initial_status
@@ -76,6 +77,7 @@ class TrialPreview(StrictBody):
 class BotConfig(StrictBody):
     group_name: str = Field(min_length=1, max_length=100)
     provider: str
+    trigger: str = "mentions"
 
 
 class BotPreview(StrictBody):
@@ -83,12 +85,17 @@ class BotPreview(StrictBody):
     scenario: str
 
 
-def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None, tracememo=None, bot=None):
+class BotSession(StrictBody):
+    session: str = Field(min_length=1, max_length=200)
+
+
+def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None, tracememo=None, bot=None, bridge=None):
     store = store or Store(work / "data" / "assistant.sqlite3")
     credentials = credentials or Credentials()
     client = client or CowClient(work)
     engine = Engine(store, credentials, client)
     bot = bot or GroupBot(BotStore(work / "bot" / "bot.sqlite3"), MeteredModel(store, credentials, client))
+    bridge = bridge or WebBridge(bot, work)
     token = secrets.token_urlsafe(32)
     gate = threading.Lock()
     wechat = wechat or WeChatCheck()
@@ -115,7 +122,7 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
         task = asyncio.create_task(clean_periodically())
         yield
         task.cancel()
-        bot.stop()
+        bridge.disconnect()
         try:
             await task
         except asyncio.CancelledError:
@@ -190,11 +197,12 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
 
     @app.get("/api/bot")
     def bot_state():
-        return bot.state()
+        return {**bot.state(), "channel": bridge.state()}
 
     @app.post("/api/bot/config")
     def bot_config(body: BotConfig):
-        return bot.configure(body.group_name, body.provider)
+        bridge.disconnect()
+        return bot.configure(body.group_name, body.provider, body.trigger)
 
     @app.post("/api/bot/preview")
     def bot_preview(body: BotPreview):
@@ -202,8 +210,34 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
 
     @app.post("/api/bot/stop")
     def bot_stop(body: EmptyBody):
-        bot.stop()
+        bridge.pause()
         return {"enabled": False}
+
+    @app.post("/api/bot/channel/connect")
+    def bot_connect(body: EmptyBody):
+        if bot.store.config()["trigger"] != "all_text":
+            raise AppError("免费 Web 渠道需先保存“群内普通文字都会回复”。", 409)
+        return bridge.connect()
+
+    @app.post("/api/bot/channel/disconnect")
+    def bot_disconnect(body: EmptyBody):
+        bridge.disconnect()
+        return {"enabled": False}
+
+    @app.post("/api/bot/channel/confirm")
+    def bot_confirm(body: BotSession):
+        return bridge.confirm(body.session)
+
+    @app.post("/api/bot/channel/enable")
+    def bot_enable(body: BotSession):
+        provider = bot.store.config()["provider"]
+        try:
+            configured = credentials.get(provider)
+        except Exception:
+            raise AppError("无法读取 Windows 凭据管理器。", 503) from None
+        if not configured:
+            raise AppError("请先保存所选模型的 API Key。", 409)
+        return bridge.enable(body.session)
 
     @app.post("/api/tracememo/token")
     def save_tracememo_token(body: SaveKey):

@@ -1,7 +1,7 @@
-"""Isolated group Q&A policy; a verified channel must supply native mention IDs.
+"""Isolated group Q&A with explicit mention-only or ordinary-text policy.
 
-The browser can preview synthetic events, but cannot submit channel events or
-claim delivery. No production channel is installed/enabled in this batch.
+The browser can preview synthetic events. Channel messages arrive only through
+an explicitly connected, verified adapter, never a browser event-injection API.
 """
 
 import hashlib
@@ -48,7 +48,7 @@ class Session:
     verified: bool = False
 
 
-def rejection(event, session, now):
+def rejection(event, session, now, trigger="mentions"):
     """Fail closed before storing content, model calls or send attempts."""
     if not session.verified or not session.account_id or not session.room_id:
         return "scope_unverified"
@@ -62,12 +62,15 @@ def rejection(event, session, now):
         return "self_message"
     if event.kind != "text":
         return "unsupported_type"
-    if event.mention_evidence != "native_ids":
-        return "mention_unverified"
-    if "announcement@all" in event.native_mentions or "@all" in event.native_mentions:
-        return "mention_all"
-    if session.account_id not in event.native_mentions:
-        return "not_mentioned"
+    if trigger not in {"mentions", "all_text"}:
+        return "invalid_policy"
+    if trigger == "mentions":
+        if event.mention_evidence != "native_ids":
+            return "mention_unverified"
+        if "announcement@all" in event.native_mentions or "@all" in event.native_mentions:
+            return "mention_all"
+        if session.account_id not in event.native_mentions:
+            return "not_mentioned"
     if not event.message_id or not event.sender_id:
         return "missing_identity"
     if not now - 120 <= event.timestamp <= now + 5:
@@ -116,14 +119,17 @@ class BotStore:
     def config(self):
         with self.db() as db:
             row = db.execute("SELECT value FROM settings WHERE key='config'").fetchone()
-        return json.loads(row[0]) if row else {"group_name": "", "provider": "deepseek"}
+        return {"group_name": "", "provider": "deepseek", "trigger": "mentions",
+                **(json.loads(row[0]) if row else {})}
 
-    def configure(self, group_name, provider):
+    def configure(self, group_name, provider, trigger="mentions"):
         if provider not in PROVIDERS or not group_name.strip() or len(group_name) > 100 or any(ord(c) < 32 for c in group_name):
             raise AppError("请填写完整测试群名并选择模型。")
+        if trigger not in {"mentions", "all_text"}:
+            raise AppError("请选择回复触发方式。")
         with self.db() as db:
             db.execute("INSERT OR REPLACE INTO settings VALUES ('config',?)", (
-                json.dumps({"group_name": group_name.strip(), "provider": provider}),))
+                json.dumps({"group_name": group_name.strip(), "provider": provider, "trigger": trigger}),))
         return self.config()
 
     def claim(self, event):
@@ -179,11 +185,13 @@ class GroupBot:
         self.lock, self.busy = threading.RLock(), threading.Lock()
         self.session, self.sender = Session("", ""), None
         self.enabled, self.epoch = False, 0
+        self.enabled_since = float("inf")
 
     def stop(self):
         # The same lock protects the final submission: on return no new send can begin.
         with self.lock:
             self.enabled = False
+            self.enabled_since = float("inf")
             self.epoch += 1
 
     def bind_session(self, session, sender):
@@ -196,18 +204,19 @@ class GroupBot:
             if not self.session.verified or self.sender is None:
                 raise AppError("尚未连接并核验微信渠道，自动回复不可用。", 409)
             self.enabled = True
+            self.enabled_since = int(self.clock())
 
-    def configure(self, group_name, provider):
+    def configure(self, group_name, provider, trigger="mentions"):
         with self.lock:
             self.stop()
             self.session, self.sender = Session("", ""), None
-            return self.store.configure(group_name, provider)
+            return self.store.configure(group_name, provider, trigger)
 
     def state(self):
         with self.lock:
             return {**self.store.config(), "enabled": self.enabled,
                     "channel_connected": self.session.verified and self.sender is not None,
-                    "counts": self.store.counts(), "preview_only": True}
+                    "counts": self.store.counts(), "preview_only": not (self.session.verified and self.sender is not None)}
 
     def answer(self, provider, text, context=()):
         task = {"operation": "group_bot", "question": text,
@@ -225,22 +234,25 @@ class GroupBot:
         with self.lock:
             if not self.enabled:
                 return {"status": "ignored", "reason": "disabled"}
-            reason = rejection(event, self.session, self.clock())
+            config = self.store.config()
+            reason = rejection(event, self.session, self.clock(), config["trigger"])
             if reason:
                 return {"status": "ignored", "reason": reason}
+            if event.timestamp < self.enabled_since:
+                return {"status": "ignored", "reason": "before_activation"}
             identity, reason = self.store.claim(event)
             if reason:
                 return {"status": "ignored", "reason": reason}
             if not self.busy.acquire(blocking=False):
                 self.store.finish(identity, "busy")
                 return {"status": "ignored", "reason": "busy"}
-            epoch, provider, sender = self.epoch, self.store.config()["provider"], self.sender
+            epoch, provider, sender, trigger = self.epoch, config["provider"], self.sender, config["trigger"]
         try:
             context = self.store.context(event)
             answer = self.answer(provider, event.text, context)
             expires = min([self.clock() + 30 * DAY] + [r["expires"] for r in context])
             with self.lock:
-                if not self.enabled or self.epoch != epoch or rejection(event, self.session, self.clock()):
+                if not self.enabled or self.epoch != epoch or rejection(event, self.session, self.clock(), trigger):
                     self.store.finish(identity, "cancelled")
                     return {"status": "cancelled"}
                 # Persist before submission. A lost acknowledgement must never auto-resend.
@@ -279,13 +291,14 @@ class GroupBot:
         if scenario not in variants:
             raise AppError("请选择支持的测试场景。")
         event = GroupEvent(**{**event.__dict__, **variants[scenario]})
-        reason = rejection(event, session, self.clock())
+        config = self.store.config()
+        reason = rejection(event, session, self.clock(), config["trigger"])
         if reason:
             return {"status": "ignored", "reason": reason, "sent": False, "model_called": False}
         if not self.busy.acquire(blocking=False):
             raise AppError("机器人正在处理上一项，请稍后再试。", 409)
         try:
-            answer = self.answer(self.store.config()["provider"], text)
+            answer = self.answer(config["provider"], text)
             return {"status": "preview", "message": answer, "sent": False, "model_called": True}
         finally:
             self.busy.release()

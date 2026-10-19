@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="app-token"]').content;
 let state, sourceId = null, sourceOrigin = null, traceReviewed = false, trialTicket = null, busy = false;
-const titles = {desk:["消息工作台","先看重点，再慢慢回复。"],wechat:["微信接入","先确认能否可靠读取。"],bot:["群机器人","被 @ 时，再接上话。"],voice:["我的口吻","把说话习惯，留给自己。"],settings:["模型与用量","选一个合适的模型。"]};
+const titles = {desk:["消息工作台","先看重点，再慢慢回复。"],wechat:["微信接入","先确认能否可靠读取。"],bot:["群机器人","在测试群里，接上话。"],voice:["我的口吻","把说话习惯，留给自己。"],settings:["模型与用量","选一个合适的模型。"]};
 const categories = {important:"重要事项",reply:"待回复",todo:"待办",deadline:"明确截止时间"};
 function node(tag, text, cls) { const el = document.createElement(tag); if(text !== undefined) el.textContent=text; if(cls) el.className=cls; return el; }
 function notice(text, error=false) { $("notice").textContent=text; $("notice").className=error?"error":""; $("notice").hidden=false; }
