@@ -23,6 +23,7 @@
 - [迹忆安装、连接栏与待完成项](docs/tracememo-connection.md)
 - [小号测试群文字预览与账号核验限制](docs/tracememo-preview.md)
 - [群机器人本机预览、验证与接入前置条件](docs/group-bot.md)
+- [渠道当前可用性、费用边界与官方询问稿](research/wechat-channel-availability-2026-10-19.md)
 - [调研资料](research/)
 
 本机承担模型编排、微信界面操作和 Codex 执行；ECS 只承担经过资源验证的轻量通信与存储。业务实现按方案逐批验证。
