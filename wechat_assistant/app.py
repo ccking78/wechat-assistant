@@ -1,4 +1,4 @@
-"""Loopback workbench with explicit, bounded small-account group previews."""
+"""Read-only group-message summaries with explicit source review."""
 
 import asyncio
 import secrets
@@ -13,11 +13,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .engine import CowClient, Engine, MeteredModel
-from .bot import BotStore, GroupBot
-from .web_bridge import WebBridge
+from .engine import CowClient, Engine
 from .settings import Credentials, PROVIDERS, WORK
-from .store import AppError, Store
+from .store import AppError, Store, cleanup_legacy_bot_content
 from .wechat import WeChatCheck, initial_status
 from .tracememo import CREDENTIAL_NAME, TraceMemoReader, TraceMemoTrial, initial_status as initial_tracememo_status, validate_token
 
@@ -33,19 +31,8 @@ class Generate(StrictBody):
     provider: str
     title: str = Field(default="手动导入", min_length=1, max_length=100)
     text: str = Field(min_length=1, max_length=16000)
-    intent: str = Field(default="", max_length=1000)
-    relationship: str = Field(default="同事", max_length=40)
     source_id: str | None = Field(default=None, min_length=1, max_length=64)
     reviewed: StrictBool = False
-
-
-class SaveDraft(StrictBody):
-    source_id: str
-    text: str = Field(min_length=1, max_length=6000)
-
-
-class SaveVoice(StrictBody):
-    rules: str = Field(max_length=4000)
 
 
 class SaveKey(StrictBody):
@@ -74,28 +61,11 @@ class TrialPreview(StrictBody):
     trial_confirmed: StrictBool
 
 
-class BotConfig(StrictBody):
-    group_name: str = Field(min_length=1, max_length=100)
-    provider: str
-    trigger: str = "mentions"
-
-
-class BotPreview(StrictBody):
-    text: str = Field(min_length=1, max_length=2000)
-    scenario: str
-
-
-class BotSession(StrictBody):
-    session: str = Field(min_length=1, max_length=200)
-
-
-def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None, tracememo=None, bot=None, bridge=None):
+def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None, tracememo=None):
     store = store or Store(work / "data" / "assistant.sqlite3")
     credentials = credentials or Credentials()
     client = client or CowClient(work)
     engine = Engine(store, credentials, client)
-    bot = bot or GroupBot(BotStore(work / "bot" / "bot.sqlite3"), MeteredModel(store, credentials, client))
-    bridge = bridge or WebBridge(bot, work)
     token = secrets.token_urlsafe(32)
     gate = threading.Lock()
     wechat = wechat or WeChatCheck()
@@ -105,6 +75,12 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
     trace_gate = threading.Lock()
     last_trace_check = initial_tracememo_status()
     trace_trial = TraceMemoTrial(tracememo, store)
+
+    def cleanup_content():
+        return {"deleted": store.cleanup(), "legacy_deleted": cleanup_legacy_bot_content(
+            work / "bot" / "bot.sqlite3", store.clock())}
+
+    cleanup_content()
 
     def trace_token():
         try:
@@ -117,20 +93,17 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
         async def clean_periodically():
             while True:
                 await asyncio.sleep(3600)
-                await asyncio.to_thread(store.cleanup)
-                await asyncio.to_thread(bot.store.cleanup)
+                await asyncio.to_thread(cleanup_content)
         task = asyncio.create_task(clean_periodically())
         yield
         task.cancel()
-        bridge.disconnect()
         try:
             await task
         except asyncio.CancelledError:
             pass
 
-    app = FastAPI(title="微信小助手", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app = FastAPI(title="微信群消息摘要", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.store, app.state.token = store, token
-    app.state.bot = bot
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
     @app.middleware("http")
@@ -167,6 +140,7 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
 
     @app.get("/api/state")
     def state():
+        cleanup_legacy_bot_content(work / "bot" / "bot.sqlite3", store.clock())
         providers = []
         for provider, info in PROVIDERS.items():
             try:
@@ -178,7 +152,7 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
             trace_configured, credentials_available = bool(trace_token()), True
         except AppError:
             trace_configured, credentials_available = False, False
-        return {"providers": providers, "usage": store.usage(), "voice": store.voice(),
+        return {"providers": providers, "usage": store.usage(), "scope": "group-summaries-only",
                 "history": store.history(), "cow_ready": client.ready(), "phase": 2, "cloud": "未连接",
                 "wechat": {**last_check, "bindings": store.wechat_bindings()},
                 "tracememo": {**last_trace_check, "token_configured": trace_configured,
@@ -194,50 +168,6 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
             return last_trace_check
         finally:
             trace_gate.release()
-
-    @app.get("/api/bot")
-    def bot_state():
-        return {**bot.state(), "channel": bridge.state()}
-
-    @app.post("/api/bot/config")
-    def bot_config(body: BotConfig):
-        bridge.disconnect()
-        return bot.configure(body.group_name, body.provider, body.trigger)
-
-    @app.post("/api/bot/preview")
-    def bot_preview(body: BotPreview):
-        return bot.preview(body.text, body.scenario)
-
-    @app.post("/api/bot/stop")
-    def bot_stop(body: EmptyBody):
-        bridge.pause()
-        return {"enabled": False}
-
-    @app.post("/api/bot/channel/connect")
-    def bot_connect(body: EmptyBody):
-        if bot.store.config()["trigger"] != "all_text":
-            raise AppError("免费 Web 渠道需先保存“群内普通文字都会回复”。", 409)
-        return bridge.connect()
-
-    @app.post("/api/bot/channel/disconnect")
-    def bot_disconnect(body: EmptyBody):
-        bridge.disconnect()
-        return {"enabled": False}
-
-    @app.post("/api/bot/channel/confirm")
-    def bot_confirm(body: BotSession):
-        return bridge.confirm(body.session)
-
-    @app.post("/api/bot/channel/enable")
-    def bot_enable(body: BotSession):
-        provider = bot.store.config()["provider"]
-        try:
-            configured = credentials.get(provider)
-        except Exception:
-            raise AppError("无法读取 Windows 凭据管理器。", 503) from None
-        if not configured:
-            raise AppError("请先保存所选模型的 API Key。", 409)
-        return bridge.enable(body.session)
 
     @app.post("/api/tracememo/token")
     def save_tracememo_token(body: SaveKey):
@@ -312,18 +242,12 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
         store.set_setting("budget", round(body.amount, 2))
         return store.usage()
 
-    @app.post("/api/voice")
-    def voice(body: SaveVoice):
-        return store.save_voice(body.rules.strip())
-
     @app.post("/api/generate")
     def generate(body: Generate):
-        if body.kind not in ["summary", "draft", "voice"]:
-            raise AppError("不支持的处理方式。")
+        if body.kind != "summary":
+            raise AppError("当前项目仅生成群聊消息摘要。")
         if not body.text.strip():
             raise AppError("请先输入原文。")
-        if body.kind == "draft" and not body.intent.strip():
-            raise AppError("请说明你想怎样回复。")
         if not gate.acquire(blocking=False):
             raise AppError("上一项任务还在处理中，请稍后再试。", 409)
         try:
@@ -335,7 +259,7 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
                     raise AppError("请先核对预览原文，再确认提交给所选模型。", 409)
             else:
                 source = store.source(body.title.strip() or "手动导入", body.text)
-            return engine.run(body.kind, body.provider, source, body.intent, body.relationship)
+            return engine.run(body.kind, body.provider, source)
         finally:
             gate.release()
 
@@ -348,14 +272,9 @@ def create_app(work=WORK, credentials=None, client=None, store=None, wechat=None
         store.delete_source(source_id)
         return {"deleted": True}
 
-    @app.post("/api/drafts")
-    def save_draft(body: SaveDraft):
-        result = store.save_result(body.source_id, "edited_draft", {"message": body.text}, "user")
-        return {"id": result, "saved": True}
-
     @app.post("/api/cleanup")
     def cleanup():
-        return {"deleted": store.cleanup(), "bot_deleted": bot.store.cleanup()}
+        return cleanup_content()
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

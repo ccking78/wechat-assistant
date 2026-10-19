@@ -1,4 +1,4 @@
-"""Expiring content, confirmed voice rules, and atomic cost reservations."""
+"""Expiring summary sources, legacy-compatible storage, and cost reservations."""
 
 import hashlib
 import json
@@ -11,6 +11,19 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 DAY = 86400
+
+
+def cleanup_legacy_bot_content(path: Path, now: float):
+    """Expire old content without restoring a bot or creating its database."""
+    if not path.is_file():
+        return 0
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=10)
+    try:
+        db.execute("PRAGMA secure_delete=ON")
+        with db:
+            return db.execute("DELETE FROM events WHERE expires<=?", (now,)).rowcount
+    finally:
+        db.close()
 
 
 class AppError(Exception):
@@ -224,14 +237,16 @@ class Store:
         with self.db() as db:
             return [dict(r) for r in db.execute("""
               SELECT s.id,s.title,s.created,s.expires,
-                (SELECT count(*) FROM results r WHERE r.source_id=s.id) AS result_count
-              FROM sources s ORDER BY s.created DESC LIMIT 30""")]
+                (SELECT count(*) FROM results r WHERE r.source_id=s.id AND r.kind='summary') AS result_count
+              FROM sources s WHERE NOT EXISTS (SELECT 1 FROM results r WHERE r.source_id=s.id)
+                OR EXISTS (SELECT 1 FROM results r WHERE r.source_id=s.id AND r.kind='summary')
+              ORDER BY s.created DESC LIMIT 30""")]
 
     def details(self, source_id):
         source = self.get_source(source_id)
         with self.db() as db:
             source["results"] = [dict(r) for r in db.execute(
-                "SELECT * FROM results WHERE source_id=? ORDER BY created", (source_id,))]
+                "SELECT * FROM results WHERE source_id=? AND kind='summary' ORDER BY created", (source_id,))]
         for result in source["results"]:
             result["payload"] = json.loads(result["payload"])
         return source
@@ -239,16 +254,6 @@ class Store:
     def delete_source(self, source_id):
         with self.db() as db:
             db.execute("DELETE FROM sources WHERE id=?", (source_id,))
-
-    def voice(self):
-        with self.db() as db:
-            row = db.execute("SELECT * FROM voice_versions ORDER BY id DESC LIMIT 1").fetchone()
-        return dict(row) if row else {"id": 0, "rules": "", "created": None}
-
-    def save_voice(self, rules):
-        with self.db() as db:
-            db.execute("INSERT INTO voice_versions(rules,created) VALUES (?,?)", (rules, self.clock()))
-        return self.voice()
 
     def wechat_bindings(self):
         with self.db() as db:

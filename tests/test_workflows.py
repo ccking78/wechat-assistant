@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -38,10 +39,8 @@ class FixtureModel:
         if task["operation"] == "summary":
             quote = "不存在的引文" if self.bad_reference else task["lines"][0]["text"]
             data = {"items": [{"category": "todo", "text": "确认活动需求", "sources": [{"line": 1, "quote": quote}]}]}
-        elif task["operation"] == "voice":
-            data = {"proposed_rules": "语气简洁，先确认信息，少用感叹号。"}
         else:
-            data = {"message": "收到，我先确认一下需求。", "questions": ["完成时间尚未确认。"]}
+            raise AssertionError("Only summaries may reach the model")
         return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(data, ensure_ascii=False)}}],
                 "usage": {"prompt_tokens": 100, "completion_tokens": 40}}
 
@@ -61,28 +60,26 @@ def payload(**kwargs):
     return {"kind": "summary", "provider": "aliyun", "title": "测试", "text": "小林：请确认活动需求。", **kwargs}
 
 
-def test_summary_draft_edit_and_restart(setup):
+def test_summary_and_restart(setup):
     client, store, model, _ = setup
     result = client.post("/api/generate", json=payload()).json()
     assert result["payload"]["items"][0]["sources"][0]["quote"] == "小林：请确认活动需求。"
-    draft = client.post("/api/generate", json=payload(kind="draft", intent="先确认需求")).json()
-    assert draft["source_id"] == result["source_id"]
-    response = client.post("/api/drafts", json={"source_id": result["source_id"], "text": "收到，我看过再答复你。"})
-    assert response.status_code == 200
     reopened = Store(store.path)
-    assert reopened.details(result["source_id"])["results"][-1]["payload"]["message"] == "收到，我看过再答复你。"
+    assert reopened.details(result["source_id"])["results"][-1]["payload"] == result["payload"]
     assert len(reopened.history()) == 1
 
 
-def test_provider_switch_and_voice_needs_confirmation(setup):
+def test_provider_switch_and_no_legacy_voice_context(setup):
     client, store, model, _ = setup
-    client.post("/api/generate", json=payload(kind="voice", text="收到，核对后再说。"))
-    assert store.voice()["id"] == 0
-    client.post("/api/voice", json={"rules": "简短，不用感叹号"})
-    client.post("/api/generate", json=payload(kind="draft", provider="deepseek", intent="先确认"))
+    with store.db() as db:
+        db.execute("INSERT INTO voice_versions(rules,created) VALUES (?,?)", ("PRIVATE_LEGACY_VOICE", store.clock()))
+    client.post("/api/generate", json=payload())
+    client.post("/api/generate", json=payload(provider="deepseek"))
     assert model.calls[-1][0] == "deepseek"
     task = json.loads(model.calls[-1][1][-1]["content"])
-    assert task["confirmed_voice_rules"] == "简短，不用感叹号"
+    assert set(task) == {"operation", "lines"}
+    assert "PRIVATE_LEGACY_VOICE" not in json.dumps(model.calls)
+    assert "voice" not in client.get("/api/state").json()
     assert {p["provider"] for p in store.usage()["providers"]} == {"aliyun", "deepseek"}
 
 
@@ -159,12 +156,10 @@ def test_duplicate_lines_not_deduplicated_and_expiry_not_extended(tmp_path):
     repeated = store.source("群", "收到\n收到")
     assert repeated["expires"] == source["expires"]
     assert repeated["body"].splitlines() == ["收到", "收到"]
-    store.save_result(source["id"], "draft", {"message": "收到"}, "test")
-    store.save_voice("少用感叹号")
+    store.save_result(source["id"], "summary", {"items": []}, "test")
     now[0] = source["expires"] + 1
     store.cleanup()
     assert not store.history()
-    assert store.voice()["rules"] == "少用感叹号"
     with store.db() as db:
         assert db.execute("SELECT count(*) FROM results").fetchone()[0] == 0
 
@@ -197,3 +192,54 @@ def test_summary_split_request_never_looks_like_empty_summary():
 def test_no_sending_route(setup):
     client, _, _, _ = setup
     assert client.post("/api/send", json={}).status_code == 404
+
+
+def test_removed_robot_and_reply_routes_cannot_call_model_or_create_bot_storage(setup):
+    client, store, model, _ = setup
+    for route in ["/api/bot", "/api/bot/config", "/api/bot/preview", "/api/bot/stop",
+                  "/api/bot/channel/connect", "/api/bot/channel/confirm", "/api/bot/channel/enable",
+                  "/api/bot/channel/disconnect", "/api/voice", "/api/drafts"]:
+        assert client.post(route, json={}).status_code == 404
+    assert client.get("/api/bot").status_code == 404
+    for kind in ["draft", "voice", "robot"]:
+        assert client.post("/api/generate", json=payload(kind=kind)).status_code == 400
+        with pytest.raises(AppError):
+            Engine(store, MemoryCredentials(), model).run(kind, "deepseek", {"body": "synthetic"})
+    assert not (store.path.parent / "bot").exists()
+    assert store.history() == [] and model.calls == []
+
+
+def test_legacy_drafts_remain_on_disk_but_summary_api_only_exposes_summaries(setup):
+    client, store, _, _ = setup
+    source = store.source("旧群", "合成历史原文")
+    store.save_result(source["id"], "draft", {"message": "PRIVATE_LEGACY_DRAFT"}, "test")
+    assert store.history() == []
+    assert client.get("/api/sources/" + source["id"]).json()["results"] == []
+    store.save_result(source["id"], "summary", {"items": []}, "test")
+    data = client.get("/api/sources/" + source["id"]).json()
+    assert [item["kind"] for item in data["results"]] == ["summary"]
+    with store.db() as db:
+        assert db.execute("SELECT count(*) FROM results WHERE kind='draft'").fetchone()[0] == 1
+
+
+def test_existing_bot_content_still_expires_without_restoring_bot(tmp_path):
+    now = [1000000.0]
+    store = Store(tmp_path / "assistant.sqlite3", clock=lambda: now[0])
+    legacy = tmp_path / "bot" / "bot.sqlite3"
+    legacy.parent.mkdir()
+    with sqlite3.connect(legacy) as db:
+        db.execute("CREATE TABLE events (id TEXT, question TEXT, answer TEXT, expires REAL)")
+        db.executemany("INSERT INTO events VALUES (?,?,?,?)", [
+            ("expired", "EXPIRED_OLD_Q_UNIQUE", "EXPIRED_OLD_A_UNIQUE", now[0] - 1),
+            ("later", "UNEXPIRED_PRIVATE_QUESTION", "UNEXPIRED_PRIVATE_ANSWER", now[0] + DAY)])
+    app = create_app(tmp_path, MemoryCredentials(), FixtureModel(), store)
+    with TestClient(app) as client:
+        client.headers["X-App-Token"] = app.state.token
+        with sqlite3.connect(legacy) as db:
+            assert db.execute("SELECT id FROM events").fetchall() == [("later",)]
+        assert b"EXPIRED_OLD_Q_UNIQUE" not in legacy.read_bytes()
+        now[0] += DAY + 1
+        assert client.post("/api/cleanup", json={}).json()["legacy_deleted"] == 1
+        with sqlite3.connect(legacy) as db:
+            assert db.execute("SELECT count(*) FROM events").fetchone()[0] == 0
+        assert client.post("/api/bot/channel/connect", json={}).status_code == 404

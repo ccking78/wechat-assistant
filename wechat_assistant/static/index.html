@@ -3,27 +3,24 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="app-token" content="APP_TOKEN_VALUE">
-  <title>微信小助手 · 消息工作台</title>
+  <title>微信群消息摘要</title>
   <link rel="stylesheet" href="/static/app.css">
   <script defer src="/static/app.js"></script>
-  <script defer src="/static/bot.js"></script>
 </head>
 <body>
   <aside class="sidebar">
-    <a class="brand" href="/" aria-label="微信小助手首页"><span class="brand-mark">聊</span><span>微信小助手<small>给消息留一点余地</small></span></a>
+    <a class="brand" href="/" aria-label="微信小助手首页"><span class="brand-mark">聊</span><span>微信小助手<small>只看群聊重点</small></span></a>
     <nav aria-label="主导航">
-      <button class="nav active" data-view="desk">消息工作台</button>
-      <button class="nav" data-view="wechat">微信接入</button>
-      <button class="nav" data-view="bot">群机器人</button>
-      <button class="nav" data-view="voice">我的口吻</button>
+      <button class="nav active" data-view="desk">群聊摘要</button>
+      <button class="nav" data-view="wechat">群消息来源</button>
       <button class="nav" data-view="settings">模型与用量</button>
     </nav>
     <div class="history-title">最近处理 <span>保留 30 天</span></div>
     <div id="history" class="history"><p class="muted">处理后的记录会显示在这里。</p></div>
-    <div class="sidebar-bottom"><span class="dot"></span> 本机工作中<span class="subtle">群机器人 · 本机验证</span></div>
+    <div class="sidebar-bottom"><span class="dot"></span> 本机工作中<span class="subtle">群聊摘要 · 只读浏览</span></div>
   </aside>
   <main>
-    <header><div><p id="page-kicker">消息工作台</p><h1 id="page-title">先看重点，再慢慢回复。</h1></div><button id="open-settings" class="quiet">模型设置</button></header>
+    <header><div><p id="page-kicker">消息工作台</p><h1 id="page-title">群里的重点，一眼看清。</h1></div><button id="open-settings" class="quiet">模型设置</button></header>
     <div id="notice" role="status" aria-live="polite" hidden></div>
     <section id="desk-view" class="view">
       <div class="toolbar"><span id="source-hint">粘贴文字即可开始。原文只用于你主动发起的处理。</span><button id="example" class="text-button">载入示例文字</button></div>
@@ -33,25 +30,18 @@
           <label for="source-title">会话名称</label><input id="source-title" maxlength="100" value="手动导入" placeholder="例如：产品讨论群">
           <label for="source-text"><span id="source-input-label">粘贴聊天内容</span> <span class="muted">保留发送人和时间会更清楚</span></label>
           <textarea id="source-text" maxlength="16000" placeholder="小林 10:20：明天下午三点前，需要一版方案。&#10;我 10:22：我先看一下需求。"></textarea>
-          <button id="review-trace-preview" class="secondary" hidden>已核对原文，允许生成摘要或草稿</button>
+          <button id="review-trace-preview" class="secondary" hidden>已核对原文，允许生成摘要</button>
           <div class="source-footer"><span id="source-scope">尚未读取微信；仅处理粘贴的文字。</span><button id="summarize" class="primary">生成摘要</button></div>
         </section>
         <section class="result-pane">
           <div class="pane-heading"><h2>值得关注</h2><select id="provider" aria-label="本次使用的模型"></select></div>
           <div id="summary-empty" class="empty"><div class="empty-glyph">“</div><h3>让重点先浮出来</h3><p>重要事项、待回复和待办，<br>每一项都能回到原文核对。</p></div>
           <div id="summary" hidden></div>
-          <div class="draft-heading"><h2>回复草稿</h2><span id="voice-badge">中性口吻 · 规则待设置</span></div>
-          <label for="intent">这次想表达什么？</label><div class="intent-row"><input id="intent" maxlength="1000" placeholder="例如：已收到，先确认需求，不承诺完成时间"><select id="relationship" aria-label="对方关系"><option>同事</option><option>客户</option><option>朋友</option><option>家人</option><option>其他</option></select></div>
-          <button id="draft" class="secondary">生成回复草稿</button>
-          <label for="draft-text" class="draft-label">草稿正文 <span class="muted">可直接编辑</span></label>
-          <textarea id="draft-text" maxlength="6000" placeholder="生成后，你可以在这里修改。"></textarea>
-          <ul id="questions" class="questions"></ul>
-          <div class="draft-footer"><span id="draft-state">本批只起草，不发送微信。</span><button id="save-draft" class="quiet" disabled>保存修改</button><button id="copy-draft" class="secondary">复制草稿</button></div>
         </section>
       </div>
     </section>
     <section id="wechat-view" class="view narrow" hidden>
-      <p class="intro">迹忆连接后，可手动试读一个小号测试群。先核对原文，再生成摘要或草稿；本批不发送消息。</p>
+      <p class="intro">迹忆连接后，可手动试读一个小号测试群。先核对原文，再生成摘要。仅保留手动按需读取；不会自动启动迹忆。</p>
       <div class="connection-card"><span class="category">迹忆 TraceMemo</span><h2 id="tracememo-status">尚未检查</h2><p id="tracememo-message" class="muted"></p><p id="tracememo-details" class="muted"></p>
         <button id="check-tracememo" class="secondary">检查迹忆连接</button>
         <label for="tracememo-token">迹忆 API Token</label><p class="muted">在迹忆 API Center 显示或复制 Token 后粘贴。保存至本机 Windows 凭据管理器，不回显；无需提供微信数据库密钥。</p>
@@ -66,44 +56,7 @@
       <label class="trial-confirm"><input id="trial-confirm" type="checkbox">我确认迹忆仍连接小号，并接受迹忆自身后台读取及缓存的试验限制。</label>
       <p class="muted">迹忆接口不提供可核验的当前账号身份；换号、重连或等待超过 5 分钟后，请重新核验。工作台不会自动跟随迹忆界面当前选中的聊天。</p>
       <button id="read-trial-group" class="primary" disabled>读取文字并预览</button>
-      <hr><h2>原控件接入检查</h2><p class="muted">用于记录 pyweixin 的客户端兼容性。迹忆数据库接入使用另一条路径。</p>
-      <div class="connection-card"><span class="category">接入状态</span><h2 id="wechat-status">尚未检查</h2><p id="wechat-message" class="muted"></p><p id="wechat-check-details" class="muted"></p><button id="check-wechat" class="secondary">检查兼容性</button></div>
-      <hr><h2>测试会话名单</h2><p class="muted">最多 5 个。登记名称不代表已核验身份；恢复读取前，仍须确认唯一的实际会话。</p>
-      <div id="wechat-bindings"></div>
-      <label for="binding-name">完整备注名或群名</label>
-      <div class="binding-form"><input id="binding-name" maxlength="100" placeholder="填写完整名称"><select id="binding-kind" aria-label="测试会话类型"><option value="contact">联系人</option><option value="group">群聊</option></select><button id="add-binding" class="secondary">登记会话</button></div>
-      <p class="muted">测试名单只存本机数据库，不上传到模型或代码仓库。手动粘贴、摘要和草稿功能可继续使用。</p>
       <button id="return-to-desk" class="quiet">返回手动文本工作台</button>
-    </section>
-    <section id="bot-view" class="view narrow" hidden>
-      <p class="intro">先连接小号并核验测试群，手动启用后才自动回复。本机预览不会发送微信消息。</p>
-      <div class="bot-status"><div><span class="category">免费 Web 接入</span><h2 id="bot-channel">尚未连接，自动回复不可用</h2><p id="bot-channel-detail" class="muted">不收取接入授权费；模型费用仍计入月预算。账号能否登录需要实测。</p></div><button id="bot-stop" class="quiet">暂停回复</button></div>
-      <div class="bot-actions"><button id="bot-connect" class="secondary">连接免费微信渠道</button><button id="bot-disconnect" class="quiet">断开渠道</button></div>
-      <img id="bot-qr" width="240" height="240" alt="使用机器人小号扫码登录免费微信渠道" hidden>
-      <p id="bot-account" class="muted"></p><button id="bot-confirm" class="secondary" disabled>确认是小号并核验测试群</button>
-      <hr><h2>只在指定测试群回答</h2>
-      <p class="muted">可选择群内普通文字都会回复，@ 或不 @ 均可。私聊、其他群、自己的消息、系统通知和非文字内容不回复。只回答普通问答和聊天，不使用你的私人聊天、口吻规则、文件或 Codex 工具。</p>
-      <label for="bot-group">机器人测试群完整名称</label><input id="bot-group" maxlength="100" placeholder="填写已获准测试的群名">
-      <p class="muted">保存名称仅记录计划范围，连接后还须核验唯一群标识。</p>
-      <label for="bot-provider">机器人使用的模型</label><select id="bot-provider"><option value="deepseek">DeepSeek 官方</option><option value="aliyun">阿里百炼（北京）</option></select>
-      <label for="bot-trigger">回复触发方式</label><select id="bot-trigger"><option value="mentions">仅真正 @ 我（仅供预览）</option><option value="all_text">群内普通文字都会回复（免费渠道）</option></select>
-      <div class="bot-actions"><button id="bot-save" class="secondary">保存机器人设置</button><button id="bot-enable" class="primary" disabled>等待微信渠道接入</button></div>
-      <hr><h2>在本机试一条</h2>
-      <p class="muted">请用虚构问题。符合已保存触发方式的场景会提交给所选模型，费用计入现有月预算。私聊、其他群和自发消息只检查拦截规则，不调用模型。</p>
-      <label for="bot-scenario">测试场景</label><select id="bot-scenario"><option value="mentioned">群内真正 @ 机器人</option><option value="unmentioned">群内没有 @</option><option value="literal">手打“@昵称”</option><option value="other_group">来自其他群</option><option value="direct">来自私聊</option><option value="self">机器人自己发的消息</option><option value="at_all">@所有人</option></select>
-      <label for="bot-question">虚构测试问题</label><textarea id="bot-question" maxlength="2000" placeholder="例如：周末三个人在家，推荐一个简单的桌游玩法。"></textarea>
-      <button id="bot-preview" class="secondary">测试规则并生成预览（不发送）</button>
-      <div id="bot-preview-result" class="bot-preview" role="status" aria-live="polite" hidden></div>
-      <p class="scope">预览不保存问题或回答。真实接入后的问答最多保留 30 天；短期上下文仅使用同一人在这个群里最近 15 分钟的最多 3 轮成功问答。重复消息不重复处理，超时和发送结果不明时不自动重试。暂停不能撤回已提交给微信渠道的消息。</p>
-    </section>
-    <section id="voice-view" class="view narrow" hidden>
-      <p class="intro">用你认可的说话方式写回复。规则由你确认，单次修改不会自动成为长期偏好。</p>
-      <label for="voice-rules">已确认的口吻规则</label><textarea id="voice-rules" maxlength="4000" placeholder="例如：回复简短自然；对客户用“您”；少用感叹号；不知道的事先问清楚。"></textarea>
-      <div class="row"><span id="voice-version" class="muted">还没有已确认规则</span><button id="save-voice" class="primary">确认并保存规则</button></div>
-      <hr><h2>从本人回复里提炼</h2><p class="muted">只粘贴你自己写过的回复。原始样本保留 30 天，提案经你确认后才会长期使用。</p>
-      <label for="voice-samples">本人回复样本</label><textarea id="voice-samples" maxlength="16000" placeholder="每条回复另起一行，先去掉不必要的私人信息。"></textarea>
-      <button id="propose-voice" class="secondary">生成规则提案</button>
-      <p id="proposal-note" class="muted" hidden>提案已填入上方规则编辑区，尚未保存。请审核后点击“确认并保存规则”。</p>
     </section>
     <section id="settings-view" class="view narrow" hidden>
       <p class="intro">按任务选择阿里或 DeepSeek。密钥保存到当前 Windows 用户的凭据管理器，页面不会回显。</p>
@@ -111,9 +64,9 @@
       <hr><h2>本月用量</h2><div class="usage-number"><span id="usage-total">¥0.00</span><small>保守估算 · 以服务商账单为准</small></div><div class="budget-track"><div id="budget-progress"></div></div>
       <p id="usage-details" class="muted"></p><div class="budget-row"><label for="budget">每月应用预算（元）</label><input id="budget" type="number" min="0.01" max="1000" step="0.01" value="20"><button id="save-budget" class="secondary">保存预算</button></div>
       <p class="muted">费用达到 80% 时提醒，预算不足时停止新调用。超时或用量缺失按请求前预留上限暂记，不自动重试。</p>
-      <hr><h2>数据与连接</h2><dl class="system-info"><dt>CowAgent</dt><dd id="cow-state">检查中</dd><dt>数据保存</dt><dd>原文及派生结果 30 天；口吻规则和测试名单保留到删除</dd><dt>ECS</dt><dd>未连接，等待主机身份与资源检查</dd><dt>微信</dt><dd id="wechat-system-state">读取已暂停；可在“微信接入”检查兼容性</dd></dl><button id="cleanup" class="quiet">检查并清理到期数据</button>
+      <hr><h2>数据与连接</h2><dl class="system-info"><dt>CowAgent</dt><dd id="cow-state">检查中</dd><dt>数据保存</dt><dd>原文及摘要最多 30 天，重复读取不延长</dd><dt>微信</dt><dd>手动导入或已授权小号群按需预览；无发送和扫码登录功能</dd></dl><button id="cleanup" class="quiet">检查并清理到期数据</button>
     </section>
-    <footer>由你决定说什么，也由你决定何时发出。</footer>
+    <footer>仅整理你提供或确认读取的群消息，摘要附原文引用。</footer>
   </main>
 </body>
 </html>
