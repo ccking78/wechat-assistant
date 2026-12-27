@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1250" height="330" viewBox="0 0 1250 330" role="img" aria-labelledby="waf-title waf-desc">
+<title id="waf-title">微信群消息只读摘要工作流</title>
+<desc id="waf-desc">展示手动粘贴或受控 TraceMemo 预览经原文核对、本机预算检查与大模型摘要，最终落地本地 30 天存储的完整只读链路。</desc>
+<defs>
+  <linearGradient id="waf-bg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#0b1420"/>
+    <stop offset="100%" stop-color="#121c2c"/>
+  </linearGradient>
+  <clipPath id="waf-clip"><rect width="1250" height="330" rx="20"/></clipPath>
+</defs>
+
+<g clip-path="url(#waf-clip)" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, sans-serif">
+  <rect width="1250" height="330" fill="url(#waf-bg)"/>
+  <text x="48" y="46" font-size="19" font-weight="700" fill="#f1f5f9">只读工作流：输入核对 → 预算校验 → 结构化摘要 → 本地留存</text>
+  <text x="48" y="69" font-size="13" fill="#94a3b8">全程在 127.0.0.1:8765 本机运行，不主动连接主号微信，不触发任何外发写操作</text>
+
+  <g transform="translate(48, 96)">
+    <rect width="268" height="150" rx="15" fill="#102530" stroke="#28666e" stroke-width="1.2"/>
+    <text x="18" y="30" font-size="12" font-weight="700" fill="#6ee7b7">01 · 两条受控输入</text>
+    <text x="18" y="56" font-size="16" font-weight="700" fill="#f8fafc">粘贴文本 / 迹忆预览</text>
+    <text x="18" y="84" font-size="13" fill="#cbd5e1">· 随时手动粘贴群聊文本</text>
+    <text x="18" y="108" font-size="13" fill="#cbd5e1">· 或小号单群 TraceMemo</text>
+    <text x="18" y="130" font-size="12" fill="#94a3b8">限最近 1 小时、最多 20 条</text>
+  </g>
+  <path d="M322 171 L354 171" stroke="#64748b" stroke-width="2.2" fill="none"/>
+  <polygon points="354,166 364,171 354,176" fill="#34d399"/>
+
+  <g transform="translate(368, 96)">
+    <rect width="250" height="150" rx="15" fill="#132238" stroke="#315985" stroke-width="1.2"/>
+    <text x="18" y="30" font-size="12" font-weight="700" fill="#93c5fd">02 · 人工原文核对</text>
+    <text x="18" y="56" font-size="16" font-weight="700" fill="#f8fafc">确认范围再触发</text>
+    <text x="18" y="84" font-size="13" fill="#cbd5e1">· 先预览原文无误再提交</text>
+    <text x="18" y="108" font-size="13" fill="#cbd5e1">· 不后台轮询、不自启</text>
+    <text x="18" y="130" font-size="12" fill="#94a3b8">把隐私过滤权留在你手里</text>
+  </g>
+  <path d="M624 171 L656 171" stroke="#64748b" stroke-width="2.2" fill="none"/>
+  <polygon points="656,166 666,171 656,176" fill="#60a5fa"/>
+
+  <g transform="translate(670, 96)">
+    <rect width="268" height="150" rx="15" fill="#181e3b" stroke="#495194" stroke-width="1.2"/>
+    <text x="18" y="30" font-size="12" font-weight="700" fill="#c7d2fe">03 · 模型摘要与预算</text>
+    <text x="18" y="56" font-size="16" font-weight="700" fill="#f8fafc">阿里 / DeepSeek API</text>
+    <text x="18" y="84" font-size="13" fill="#cbd5e1">· Key 存于系统凭据管理器</text>
+    <text x="18" y="108" font-size="13" fill="#cbd5e1">· 20 元/月应用预算上限</text>
+    <text x="18" y="130" font-size="12" fill="#94a3b8">wechat_assistant/engine.py</text>
+  </g>
+  <path d="M944 171 L976 171" stroke="#64748b" stroke-width="2.2" fill="none"/>
+  <polygon points="976,166 986,171 976,176" fill="#818cf8"/>
+
+  <g transform="translate(990, 96)">
+    <rect width="212" height="150" rx="15" fill="#11242b" stroke="#2c6370" stroke-width="1.2"/>
+    <text x="18" y="30" font-size="12" font-weight="700" fill="#67e8f9">04 · 本地结果留存</text>
+    <text x="18" y="56" font-size="16" font-weight="700" fill="#f8fafc">可溯源摘要卡片</text>
+    <text x="18" y="84" font-size="13" fill="#cbd5e1">· 四类结构化要点</text>
+    <text x="18" y="108" font-size="13" fill="#cbd5e1">· 每条附原消息引用</text>
+    <text x="18" y="130" font-size="12" fill="#94a3b8">本机保留最多 30 天</text>
+  </g>
+
+  <rect x="48" y="268" width="1154" height="40" rx="10" fill="#0f1b29" stroke="#213a4f" stroke-width="1"/>
+  <text x="68" y="293" font-size="13" fill="#94a3b8">范围说明：如需群聊自动问答请使用独立的 <tspan fill="#a5b4fc" font-weight="600">qq-group-bot</tspan> / <tspan fill="#7dd3fc" font-weight="600">qq-companion</tspan>，本仓库严格保持只读摘要定位。</text>
+</g>
+</svg>

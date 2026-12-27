@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1250" height="410" viewBox="0 0 1250 410" role="img" aria-labelledby="wa-title wa-desc">
+<title id="wa-title">微信群消息只读摘要工作台 · WeChat Assistant</title>
+<desc id="wa-desc">本机运行的 FastAPI 群聊摘要工具：从手动粘贴或按需预览的群消息中提炼重要事项、待回复人、待办与截止时间，并逐项附原文引用。</desc>
+<defs>
+  <linearGradient id="wa-bg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#0a1622"/>
+    <stop offset="55%" stop-color="#111d30"/>
+    <stop offset="100%" stop-color="#0d1e24"/>
+  </linearGradient>
+  <radialGradient id="wa-halo" cx="76%" cy="46%" r="50%">
+    <stop offset="0%" stop-color="#10b981" stop-opacity="0.28"/>
+    <stop offset="100%" stop-color="#0d1e24" stop-opacity="0"/>
+  </radialGradient>
+  <pattern id="wa-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+    <circle cx="4" cy="4" r="1.15" fill="#6ee7b7" opacity="0.22"/>
+  </pattern>
+  <clipPath id="wa-clip"><rect width="1250" height="410" rx="24"/></clipPath>
+</defs>
+
+<g clip-path="url(#wa-clip)" font-family="Segoe UI, -apple-system, BlinkMacSystemFont, Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, sans-serif">
+  <rect width="1250" height="410" fill="url(#wa-bg)"/>
+  <rect width="1250" height="410" fill="url(#wa-halo)"/>
+  <rect x="640" y="0" width="610" height="410" fill="url(#wa-dots)"/>
+
+  <g transform="translate(60, 48)">
+    <rect width="48" height="48" rx="14" fill="#34d399"/>
+    <g fill="none" stroke="#08241d" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="13" y="11" width="22" height="26" rx="4"/>
+      <path d="M18 19h12M18 25h12M18 31h7"/>
+    </g>
+    <text x="64" y="23" font-size="22" font-weight="700" fill="#ecfdf5">WeChat Assistant · 群消息只读摘要</text>
+    <text x="64" y="44" font-size="14" font-weight="500" fill="#6ee7b7">FastAPI · 本机优先 · 带原文引用 · 预算受控</text>
+  </g>
+
+  <text x="60" y="170" font-size="44" font-weight="800" fill="#f8fafc" letter-spacing="-0.8">刷完百条群消息，</text>
+  <text x="60" y="226" font-size="38" font-weight="700" fill="#34d399" letter-spacing="-0.6">一屏看清重点、待办与截止日</text>
+
+  <text x="60" y="278" font-size="17" fill="#cbd5e1">完全跑在本机 `127.0.0.1:8765`，只读提炼摘要且每条附原文引用，绝不自动替你发微信。</text>
+  <text x="60" y="306" font-size="15.5" fill="#94a3b8">密钥存于 Windows 凭据管理器，内置 20 元/月应用预算上限与 30 天本地数据自动期限。</text>
+
+  <g transform="translate(60, 340)">
+    <rect width="108" height="30" rx="15" fill="#102d2a" stroke="#267365" stroke-width="1"/>
+    <text x="54" y="20" font-size="12.5" font-weight="600" fill="#6ee7b7" text-anchor="middle">只读无发送</text>
+    <rect x="118" width="118" height="30" rx="15" fill="#14233b" stroke="#365c8c" stroke-width="1"/>
+    <text x="177" y="20" font-size="12.5" font-weight="600" fill="#93c5fd" text-anchor="middle">逐项附原文</text>
+    <rect x="246" width="124" height="30" rx="15" fill="#18203d" stroke="#475091" stroke-width="1"/>
+    <text x="308" y="20" font-size="12.5" font-weight="600" fill="#c7d2fe" text-anchor="middle">20 元/月封顶</text>
+    <rect x="380" width="128" height="30" rx="15" fill="#112733" stroke="#2c6375" stroke-width="1"/>
+    <text x="444" y="20" font-size="12.5" font-weight="600" fill="#67e8f9" text-anchor="middle">本机凭据隔离</text>
+  </g>
+
+  <!-- Right Side: Summary Output Preview Card -->
+  <g transform="translate(720, 44)">
+    <rect width="472" height="322" rx="18" fill="#101d2c" stroke="#275866" stroke-width="1.3"/>
+    <text x="24" y="38" font-size="14" font-weight="700" fill="#6ee7b7">本机工作台输出结构 · 四类结论 + 原文核对</text>
+    <line x1="24" y1="52" x2="448" y2="52" stroke="#1e3a4c" stroke-width="1"/>
+
+    <rect x="24" y="68" width="424" height="52" rx="10" fill="#142838"/>
+    <text x="40" y="90" font-size="13.5" font-weight="700" fill="#f8fafc">01 · 重要事项</text>
+    <text x="40" y="110" font-size="12" fill="#94a3b8">提炼群内核心结论与变更，附原始发言片段可溯源</text>
+
+    <rect x="24" y="130" width="424" height="52" rx="10" fill="#142838"/>
+    <text x="40" y="152" font-size="13.5" font-weight="700" fill="#93c5fd">02 · 需要回复的人</text>
+    <text x="40" y="172" font-size="12" fill="#94a3b8">标出谁在等你答复、问了什么，不再漏回关键消息</text>
+
+    <rect x="24" y="192" width="424" height="52" rx="10" fill="#142838"/>
+    <text x="40" y="214" font-size="13.5" font-weight="700" fill="#6ee7b7">03 · 行动待办与明确截止时间</text>
+    <text x="40" y="234" font-size="12" fill="#94a3b8">仅抽取原文明确提及的日期/节点，绝不脑补截止日</text>
+
+    <rect x="24" y="256" width="424" height="46" rx="10" fill="#1b1c33" stroke="#45447a" stroke-width="1"/>
+    <text x="40" y="284" font-size="12.5" font-weight="600" fill="#c7d2fe">安全红线：已移除微信发送、自动回复与口吻草稿，纯粹只读</text>
+  </g>
+</g>
+</svg>
