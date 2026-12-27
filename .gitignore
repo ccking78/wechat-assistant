@@ -10,6 +10,7 @@
 config.local.*
 secrets/
 credentials/
+*.memory-card.json
 
 # Personal data and runtime state
 data/

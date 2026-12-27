@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="app-token" content="APP_TOKEN_VALUE">
+  <title>微信群消息摘要</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="微信小助手首页"><span class="brand-mark">聊</span><span>微信小助手<small>只看群聊重点</small></span></a>
+    <nav aria-label="主导航">
+      <button class="nav active" data-view="desk">群聊摘要</button>
+      <button class="nav" data-view="wechat">群消息来源</button>
+      <button class="nav" data-view="settings">模型与用量</button>
+    </nav>
+    <div class="history-title">最近处理 <span>保留 30 天</span></div>
+    <div id="history" class="history"><p class="muted">处理后的记录会显示在这里。</p></div>
+    <div class="sidebar-bottom"><span class="dot"></span> 本机工作中<span class="subtle">群聊摘要 · 只读浏览</span></div>
+  </aside>
+  <main>
+    <header><div><p id="page-kicker">消息工作台</p><h1 id="page-title">群里的重点，一眼看清。</h1></div><button id="open-settings" class="quiet">模型设置</button></header>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <section id="desk-view" class="view">
+      <div class="toolbar"><span id="source-hint">粘贴文字即可开始。原文只用于你主动发起的处理。</span><button id="example" class="text-button">载入示例文字</button></div>
+      <div class="workspace">
+        <section class="source-pane">
+          <div class="pane-heading"><h2>聊天原文</h2><span id="line-count">0 行</span></div>
+          <label for="source-title">会话名称</label><input id="source-title" maxlength="100" value="手动导入" placeholder="例如：产品讨论群">
+          <label for="source-text"><span id="source-input-label">粘贴聊天内容</span> <span class="muted">保留发送人和时间会更清楚</span></label>
+          <textarea id="source-text" maxlength="16000" placeholder="小林 10:20：明天下午三点前，需要一版方案。&#10;我 10:22：我先看一下需求。"></textarea>
+          <button id="review-trace-preview" class="secondary" hidden>已核对原文，允许生成摘要</button>
+          <div class="source-footer"><span id="source-scope">尚未读取微信；仅处理粘贴的文字。</span><button id="summarize" class="primary">生成摘要</button></div>
+        </section>
+        <section class="result-pane">
+          <div class="pane-heading"><h2>值得关注</h2><select id="provider" aria-label="本次使用的模型"></select></div>
+          <div id="summary-empty" class="empty"><div class="empty-glyph">“</div><h3>让重点先浮出来</h3><p>重要事项、待回复和待办，<br>每一项都能回到原文核对。</p></div>
+          <div id="summary" hidden></div>
+        </section>
+      </div>
+    </section>
+    <section id="wechat-view" class="view narrow" hidden>
+      <p class="intro">迹忆连接后，可手动试读一个小号测试群。先核对原文，再生成摘要。仅保留手动按需读取；不会自动启动迹忆。</p>
+      <div class="connection-card"><span class="category">迹忆 TraceMemo</span><h2 id="tracememo-status">尚未检查</h2><p id="tracememo-message" class="muted"></p><p id="tracememo-details" class="muted"></p>
+        <button id="check-tracememo" class="secondary">检查迹忆连接</button>
+        <label for="tracememo-token">迹忆 API Token</label><p class="muted">在迹忆 API Center 显示或复制 Token 后粘贴。保存至本机 Windows 凭据管理器，不回显；无需提供微信数据库密钥。</p>
+        <div class="key-row"><input id="tracememo-token" type="password" autocomplete="off" maxlength="100" placeholder="尚未保存 Token"><button id="save-tracememo-token" class="secondary">保存 Token</button><button id="clear-tracememo-token" class="quiet">清除 Token</button></div>
+        <p class="scope">迹忆自身会后台读取发生变化的会话，部分缓存没有 30 天过期机制；工作台的清理规则不覆盖迹忆缓存。当前仅用于你已同意的小号试验。</p>
+      </div>
+      <hr><h2>小号测试群 · 按需试读</h2>
+      <p class="muted">每次只查一个完整群名；仅接受唯一精确匹配。读取最近 1 小时、最多 20 条文字，不获取图片、语音或文件。达到 20 条时，不能据此判断该时段只有这些消息。原文中的换行显示为 ⏎，每条消息占一行。</p>
+      <label for="trial-group-name">测试群完整名称</label>
+      <div class="binding-form"><input id="trial-group-name" maxlength="100" placeholder="输入获准测试的完整群名"><button id="lookup-trial-group" class="secondary">核验测试群</button></div>
+      <p id="trial-group-status" class="muted">尚未选择测试群。</p>
+      <label class="trial-confirm"><input id="trial-confirm" type="checkbox">我确认迹忆仍连接小号，并接受迹忆自身后台读取及缓存的试验限制。</label>
+      <p class="muted">迹忆接口不提供可核验的当前账号身份；换号、重连或等待超过 5 分钟后，请重新核验。工作台不会自动跟随迹忆界面当前选中的聊天。</p>
+      <button id="read-trial-group" class="primary" disabled>读取文字并预览</button>
+      <button id="return-to-desk" class="quiet">返回手动文本工作台</button>
+    </section>
+    <section id="settings-view" class="view narrow" hidden>
+      <p class="intro">按任务选择阿里或 DeepSeek。密钥保存到当前 Windows 用户的凭据管理器，页面不会回显。</p>
+      <div id="provider-settings"></div>
+      <hr><h2>本月用量</h2><div class="usage-number"><span id="usage-total">¥0.00</span><small>保守估算 · 以服务商账单为准</small></div><div class="budget-track"><div id="budget-progress"></div></div>
+      <p id="usage-details" class="muted"></p><div class="budget-row"><label for="budget">每月应用预算（元）</label><input id="budget" type="number" min="0.01" max="1000" step="0.01" value="20"><button id="save-budget" class="secondary">保存预算</button></div>
+      <p class="muted">费用达到 80% 时提醒，预算不足时停止新调用。超时或用量缺失按请求前预留上限暂记，不自动重试。</p>
+      <hr><h2>数据与连接</h2><dl class="system-info"><dt>CowAgent</dt><dd id="cow-state">检查中</dd><dt>数据保存</dt><dd>原文及摘要最多 30 天，重复读取不延长</dd><dt>微信</dt><dd>手动导入或已授权小号群按需预览；无发送和扫码登录功能</dd></dl><button id="cleanup" class="quiet">检查并清理到期数据</button>
+    </section>
+    <footer>仅整理你提供或确认读取的群消息，摘要附原文引用。</footer>
+  </main>
+</body>
+</html>
