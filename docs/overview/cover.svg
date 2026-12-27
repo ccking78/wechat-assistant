@@ -35,8 +35,8 @@
   <text x="60" y="170" font-size="44" font-weight="800" fill="#f8fafc" letter-spacing="-0.8">刷完百条群消息，</text>
   <text x="60" y="226" font-size="38" font-weight="700" fill="#34d399" letter-spacing="-0.6">一屏看清重点、待办与截止日</text>
 
-  <text x="60" y="278" font-size="17" fill="#cbd5e1">完全跑在本机 `127.0.0.1:8765`，只读提炼摘要且每条附原文引用，绝不自动替你发微信。</text>
-  <text x="60" y="306" font-size="15.5" fill="#94a3b8">密钥存于 Windows 凭据管理器，内置 20 元/月应用预算上限与 30 天本地数据自动期限。</text>
+  <text x="60" y="278" font-size="16.5" fill="#cbd5e1">跑在本机 127.0.0.1:8765，只读摘要附原文引用，绝不自动发消息。</text>
+  <text x="60" y="306" font-size="15" fill="#94a3b8">密钥存于系统凭据管理器，内置 20 元/月预算封顶与 30 天本地留存。</text>
 
   <g transform="translate(60, 340)">
     <rect width="108" height="30" rx="15" fill="#102d2a" stroke="#267365" stroke-width="1"/>
